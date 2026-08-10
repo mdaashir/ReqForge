@@ -19,7 +19,7 @@ serde_json = "1.0"
 serde_yaml = "0.9"
 anyhow = "1.0"
 colored = "3.1"
-comfy-table = "7.2"
+comfy-table = "8.0"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.24", features = ["v4"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
