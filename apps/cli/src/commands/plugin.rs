@@ -28,10 +28,10 @@ pub async fn execute(cmd: &crate::PluginCommands, format: OutputFormat) -> Resul
             let mut url = format!("{}/v1/plugins", server.trim_end_matches('/'));
             let mut params = Vec::new();
             if let Some(q) = query {
-                params.push(format!("q={}", urlencoding(&q)));
+                params.push(format!("q={}", urlencoding(q)));
             }
             if let Some(t) = tag {
-                params.push(format!("tag={}", urlencoding(&t)));
+                params.push(format!("tag={}", urlencoding(t)));
             }
             if !params.is_empty() {
                 url.push('?');
@@ -114,5 +114,3 @@ fn urlencoding(s: &str) -> String {
     }
     out
 }
-
-use clap::Args;

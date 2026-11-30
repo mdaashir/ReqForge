@@ -5,7 +5,7 @@
 use anyhow::Result;
 use reqforge_core::mock::MockServer;
 
-pub async fn execute(workspace: &str, port: Option<u16>) -> Result<()> {
+pub async fn execute(workspace: &str, _port: Option<u16>) -> Result<()> {
     let _ = workspace;
     let mut server = MockServer::new();
     // ponytail: load rules from collection or file;
