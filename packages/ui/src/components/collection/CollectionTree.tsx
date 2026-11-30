@@ -67,7 +67,7 @@ function SortableRequestItem({
     opacity: isDragging ? 0.5 : 1,
   }
 
-  const method = item.request?.method || 'GET'
+  const method = item.request?.method || (item as any).method || 'GET'
   const methodColor: Record<string, string> = {
     GET: 'text-green-600 dark:text-green-400',
     POST: 'text-orange-600 dark:text-orange-400',

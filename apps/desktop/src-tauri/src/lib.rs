@@ -27,19 +27,24 @@ impl AppState {
         }
     }
 
-    pub fn storage(&self) -> CoreResult<CollectionStorage> {
+    pub fn get_workspace_root(&self) -> PathBuf {
         let guard = self.workspace_root.lock().unwrap();
-        let root = guard
-            .as_ref()
-            .ok_or_else(|| reqforge_core::Error::config("Workspace not initialised"))?;
-        Ok(CollectionStorage::new(root.clone()))
+        if let Some(ref path) = *guard {
+            path.clone()
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("workspace")
+        }
+    }
+
+    pub fn storage(&self) -> CoreResult<CollectionStorage> {
+        let root = self.get_workspace_root();
+        Ok(CollectionStorage::new(root))
     }
 
     pub fn env_storage(&self) -> CoreResult<EnvironmentStorage> {
-        let guard = self.workspace_root.lock().unwrap();
-        let root = guard
-            .as_ref()
-            .ok_or_else(|| reqforge_core::Error::config("Workspace not initialised"))?;
+        let root = self.get_workspace_root();
         let env_dir = root.join("environments");
         EnvironmentStorage::new(env_dir).map_err(|e| reqforge_core::Error::other(e.to_string()))
     }
@@ -500,5 +505,18 @@ mod tests {
         assert_eq!(args.request.method, reqforge_core::HttpMethod::Get);
         assert_eq!(args.request.settings.follow_redirects, true);
         assert_eq!(args.request.settings.verify_ssl, true);
+    }
+
+    #[test]
+    fn test_app_state_default_workspace_fallback() {
+        let state = AppState::new();
+        let root = state.get_workspace_root();
+        assert!(root.ends_with("workspace"));
+
+        let storage = state.storage();
+        assert!(storage.is_ok());
+
+        let env_storage = state.env_storage();
+        assert!(env_storage.is_ok());
     }
 }

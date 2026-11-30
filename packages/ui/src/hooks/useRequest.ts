@@ -1,12 +1,21 @@
 import { useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useRequestStore } from '../stores/requestStore'
+import { useEnvironmentStore } from '../stores/environmentStore'
 import type { ApiResponse, Request } from '../types'
 
 interface SendResult {
   success: boolean
   response?: ApiResponse
   error?: string
+}
+
+function resolveTemplate(template: string, variables: Record<string, string>): string {
+  if (!template) return template
+  return template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, key) => {
+    const trimmed = key.trim()
+    return variables[trimmed] !== undefined ? variables[trimmed] : `{{${key}}}`
+  })
 }
 
 /**
@@ -42,8 +51,38 @@ export function useRequest() {
     setError(null)
 
     try {
+      const activeEnv = useEnvironmentStore.getState().getActiveEnvironment()
+      const envVars: Record<string, string> = {}
+      if (activeEnv?.variables) {
+        for (const v of activeEnv.variables) {
+          if (v.enabled) {
+            envVars[v.key] = v.value
+          }
+        }
+      }
+
+      const resolvedUrl = resolveTemplate(request.url, envVars)
+      const resolvedHeaders = request.headers.map((h) => ({
+        ...h,
+        key: resolveTemplate(h.key, envVars),
+        value: resolveTemplate(h.value, envVars),
+      }))
+      const resolvedParams = request.params.map((p) => ({
+        ...p,
+        key: resolveTemplate(p.key, envVars),
+        value: resolveTemplate(p.value, envVars),
+      }))
+      const resolvedBody = {
+        ...request.body,
+        content: resolveTemplate(request.body.content, envVars),
+      }
+
       const payloadRequest = {
         ...request,
+        url: resolvedUrl,
+        headers: resolvedHeaders,
+        params: resolvedParams,
+        body: resolvedBody,
         settings: {
           timeout_ms: request.timeout,
           follow_redirects: request.followRedirects ?? true,
@@ -60,7 +99,7 @@ export function useRequest() {
             id: crypto.randomUUID(),
             timestamp: Math.floor(Date.now() / 1000),
             method: request.method,
-            url: request.url,
+            url: resolvedUrl,
             status: result.status,
             statusText: result.statusText,
             durationMs: result.timing.totalMs,
