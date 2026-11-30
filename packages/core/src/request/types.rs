@@ -80,14 +80,23 @@ pub struct Request {
     pub name: String,
     pub method: HttpMethod,
     pub url: String,
+    #[serde(default)]
     pub headers: Vec<KeyValue>,
+    #[serde(default)]
     pub params: Vec<KeyValue>,
+    #[serde(default)]
     pub body: Body,
+    #[serde(default)]
     pub auth: Option<Auth>,
+    #[serde(default)]
     pub settings: RequestSettings,
+    #[serde(default)]
     pub pre_request_script: Option<String>,
+    #[serde(default)]
     pub post_response_script: Option<String>,
+    #[serde(default)]
     pub test_script: Option<String>,
+    #[serde(default)]
     pub description: Option<String>,
 }
 
@@ -152,15 +161,44 @@ pub enum AuthType {
     Custom(String),
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RequestSettings {
+    #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default = "default_true")]
     pub follow_redirects: bool,
+    #[serde(default = "default_max_redirects")]
     pub max_redirects: u32,
+    #[serde(default = "default_true")]
     pub verify_ssl: bool,
+    #[serde(default)]
     pub proxy_url: Option<String>,
+    #[serde(default)]
     pub retry_count: u32,
+    #[serde(default)]
     pub retry_delay_ms: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_max_redirects() -> u32 {
+    10
+}
+
+impl Default for RequestSettings {
+    fn default() -> Self {
+        Self {
+            timeout_ms: None,
+            follow_redirects: true,
+            max_redirects: 10,
+            verify_ssl: true,
+            proxy_url: None,
+            retry_count: 0,
+            retry_delay_ms: 0,
+        }
+    }
 }
 
 impl RequestSettings {
@@ -246,4 +284,54 @@ pub struct Cookie {
     pub secure: bool,
     pub http_only: bool,
     pub expires: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_deserialize_minimal_request_from_json() {
+        let json_str = r#"{
+            "id": "req-1",
+            "name": "Minimal",
+            "method": "GET",
+            "url": "https://httpbin.org/get"
+        }"#;
+
+        let req: Request =
+            serde_json::from_str(json_str).expect("Should deserialize minimal request");
+        assert_eq!(req.id, "req-1");
+        assert_eq!(req.name, "Minimal");
+        assert_eq!(req.method, HttpMethod::Get);
+        assert_eq!(req.url, "https://httpbin.org/get");
+        assert!(req.headers.is_empty());
+        assert!(req.params.is_empty());
+        assert_eq!(req.body.mode, BodyMode::None);
+        assert!(req.auth.is_none());
+        assert_eq!(req.settings, RequestSettings::default());
+        assert!(req.pre_request_script.is_none());
+    }
+
+    #[test]
+    fn test_deserialize_ui_desktop_request() {
+        let json_str = r#"{
+            "id": "123e4567-e89b-12d3-a456-426614174000",
+            "name": "Desktop Request",
+            "method": "POST",
+            "url": "https://api.example.com/data",
+            "headers": [{"key": "Content-Type", "value": "application/json", "enabled": true}],
+            "params": [],
+            "body": {"mode": "json", "content": "{\"test\": true}"},
+            "followRedirects": true,
+            "verifySSL": true
+        }"#;
+
+        let req: Request =
+            serde_json::from_str(json_str).expect("Should deserialize desktop UI request");
+        assert_eq!(req.name, "Desktop Request");
+        assert_eq!(req.method, HttpMethod::Post);
+        assert_eq!(req.headers.len(), 1);
+        assert_eq!(req.settings, RequestSettings::default());
+    }
 }

@@ -464,3 +464,41 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ipc_deserialize_ui_request_payload() {
+        // Matches the JSON payload produced by useRequest hook in packages/ui
+        let payload = serde_json::json!({
+            "request": {
+                "id": "11111111-2222-3333-4444-555555555555",
+                "name": "Untitled Request",
+                "method": "GET",
+                "url": "https://httpbin.org/get",
+                "headers": [],
+                "params": [],
+                "body": { "mode": "none", "content": "" },
+                "followRedirects": true,
+                "verifySSL": true
+            }
+        });
+
+        #[derive(Deserialize)]
+        struct SendRequestArgs {
+            request: CoreRequest,
+        }
+
+        let args: SendRequestArgs = serde_json::from_value(payload)
+            .expect("Tauri IPC should deserialize UI request payload");
+
+        assert_eq!(args.request.id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(args.request.name, "Untitled Request");
+        assert_eq!(args.request.url, "https://httpbin.org/get");
+        assert_eq!(args.request.method, reqforge_core::HttpMethod::Get);
+        assert_eq!(args.request.settings.follow_redirects, true);
+        assert_eq!(args.request.settings.verify_ssl, true);
+    }
+}
