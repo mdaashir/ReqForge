@@ -110,11 +110,16 @@ impl MockServer {
 
     /// Start the mock server on a random available port.
     /// Returns the address so callers can configure their client.
-    #[cfg(feature = "mock-server")]
     pub async fn start(&mut self) -> Result<SocketAddr, crate::error::Error> {
+        self.start_on_port(0).await
+    }
+
+    /// Start the mock server on a specific port (or 0 for an ephemeral port).
+    #[cfg(feature = "mock-server")]
+    pub async fn start_on_port(&mut self, port: u16) -> Result<SocketAddr, crate::error::Error> {
         use axum::extract::State as AxState;
         use axum::routing::any;
-        use axum::{response::IntoResponse, Json, Router};
+        use axum::Router;
 
         let rules = self.rules.clone();
         let app = Router::new()
@@ -162,9 +167,12 @@ impl MockServer {
             )
             .with_state(rules);
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let bind_addr = format!("127.0.0.1:{port}");
+        let listener = tokio::net::TcpListener::bind(&bind_addr)
             .await
-            .map_err(|e| crate::error::Error::other(format!("mock server bind: {e}")))?;
+            .map_err(|e| {
+                crate::error::Error::other(format!("mock server bind {bind_addr}: {e}"))
+            })?;
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
 
@@ -184,7 +192,7 @@ impl MockServer {
 
     /// Stop the mock server.
     #[cfg(not(feature = "mock-server"))]
-    pub async fn start(&mut self) -> Result<SocketAddr, crate::error::Error> {
+    pub async fn start_on_port(&mut self, _port: u16) -> Result<SocketAddr, crate::error::Error> {
         Err(crate::error::Error::other(
             "mock server requires `mock-server` feature on reqforge-core",
         ))
@@ -247,6 +255,14 @@ mod tests {
     async fn test_server_start_stop() {
         let mut server = MockServer::new();
         let addr = server.start().await.unwrap();
+        assert!(addr.port() > 0);
+        server.stop();
+    }
+
+    #[tokio::test]
+    async fn test_server_start_on_ephemeral_port() {
+        let mut server = MockServer::new();
+        let addr = server.start_on_port(0).await.unwrap();
         assert!(addr.port() > 0);
         server.stop();
     }
