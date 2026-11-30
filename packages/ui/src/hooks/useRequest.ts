@@ -42,7 +42,15 @@ export function useRequest() {
     setError(null)
 
     try {
-      const result = await invoke<ApiResponse>('send_request', { request })
+      const payloadRequest = {
+        ...request,
+        settings: {
+          timeout_ms: request.timeout,
+          follow_redirects: request.followRedirects ?? true,
+          verify_ssl: request.verifySSL ?? true,
+        },
+      }
+      const result = await invoke<ApiResponse>('send_request', { request: payloadRequest })
       setResponse(result)
 
       // Best-effort history recording (don't block on failure)
@@ -57,7 +65,7 @@ export function useRequest() {
             statusText: result.statusText,
             durationMs: result.timing.totalMs,
             sizeBytes: result.size.total,
-            request,
+            request: payloadRequest,
             response: result,
           },
         })
