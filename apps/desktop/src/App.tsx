@@ -22,6 +22,8 @@ import {
   type KeyValue,
   type RequestBody,
   type GrpcMethod,
+  type Collection,
+  type Environment,
 } from '@reqforge/ui'
 import './App.css'
 
@@ -46,6 +48,7 @@ function App() {
     environments,
     activeEnvironmentId,
     addEnvironment,
+    setEnvironments,
     setActiveEnvironment,
   } = useEnvironmentStore()
 
@@ -53,8 +56,57 @@ function App() {
   const [grpcMode, setGrpcMode] = useState(false)
   const [grpcMethods, setGrpcMethods] = useState<GrpcMethod[]>([])
 
+  // Default demo collections for initial display or browser mode
+  const mockCollections: Collection[] = [
+    {
+      id: 'demo-1',
+      name: 'Demo API',
+      description: 'Example collection',
+      headers: [],
+      variables: [],
+      items: [
+        {
+          id: 'req-1',
+          type: 'request' as const,
+          name: 'Get Users',
+          request: {
+            id: 'req-1',
+            name: 'Get Users',
+            method: 'GET' as const,
+            url: 'https://jsonplaceholder.typicode.com/users',
+            headers: [],
+            params: [],
+            body: { mode: 'none' as const, content: '' },
+            followRedirects: true,
+            verifySSL: true,
+          },
+        },
+        {
+          id: 'req-2',
+          type: 'request' as const,
+          name: 'Get Posts',
+          request: {
+            id: 'req-2',
+            name: 'Get Posts',
+            method: 'GET' as const,
+            url: 'https://jsonplaceholder.typicode.com/posts',
+            headers: [],
+            params: [],
+            body: { mode: 'none' as const, content: '' },
+            followRedirects: true,
+            verifySSL: true,
+          },
+        },
+      ],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    },
+  ]
+
+  const [collections, setCollections] = useState<Collection[]>(mockCollections)
+
   useEffect(() => {
-    const loadAppInfo = async () => {
+    const loadAppData = async () => {
       try {
         const [name, version] = await Promise.all([
           invoke<string>('get_app_name'),
@@ -64,9 +116,35 @@ function App() {
       } catch (err) {
         console.error('Failed to load app info:', err)
       }
+
+      // Load collections from Tauri if available
+      try {
+        const loaded = await invoke<Collection[]>('list_collections')
+        if (loaded && loaded.length > 0) {
+          setCollections(loaded)
+        }
+      } catch (err) {
+        console.warn('Could not load collections from Tauri, using default collections:', err)
+      }
+
+      // Load environments from Tauri if available
+      try {
+        const envNames = await invoke<string[]>('list_environments')
+        if (envNames && envNames.length > 0) {
+          const loadedEnvs = await Promise.all(
+            envNames.map((name) => invoke<Environment>('load_environment', { name }))
+          )
+          const valid = loadedEnvs.filter((e): e is Environment => Boolean(e && e.name))
+          if (valid.length > 0) {
+            setEnvironments(valid)
+          }
+        }
+      } catch (err) {
+        console.warn('Could not load environments from Tauri:', err)
+      }
     }
-    loadAppInfo()
-  }, [])
+    loadAppData()
+  }, [setEnvironments])
 
   // Undo/redo keyboard shortcuts.
   useKeyboard(
@@ -87,45 +165,6 @@ function App() {
     true
   )
 
-  // Mock collections for demo - in production these come from Tauri
-  const mockCollections = [
-    {
-      id: 'demo-1',
-      name: 'Demo API',
-      description: 'Example collection',
-      headers: [],
-      variables: [],
-      items: [
-        {
-          id: 'req-1',
-          type: 'request' as const,
-          name: 'Get Users',
-          method: 'GET' as const,
-          url: 'https://jsonplaceholder.typicode.com/users',
-          headers: [],
-          params: [],
-          body: { mode: 'none' as const, content: '' },
-          followRedirects: true,
-          verifySSL: true,
-        },
-        {
-          id: 'req-2',
-          type: 'request' as const,
-          name: 'Get Posts',
-          method: 'GET' as const,
-          url: 'https://jsonplaceholder.typicode.com/posts',
-          headers: [],
-          params: [],
-          body: { mode: 'none' as const, content: '' },
-          followRedirects: true,
-          verifySSL: true,
-        },
-      ],
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    },
-  ]
-
   const handleAuthChange = (auth: AuthConfig | undefined) => {
     updateRequest({ auth })
   }
@@ -140,15 +179,21 @@ function App() {
             environments={environments}
             activeEnvironmentId={activeEnvironmentId}
             onSelectEnvironment={setActiveEnvironment}
-            onCreateEnvironment={(name: string) =>
-              addEnvironment({
+            onCreateEnvironment={async (name: string) => {
+              const newEnv: Environment = {
                 id: crypto.randomUUID(),
                 name,
                 variables: [],
                 created_at: new Date().toISOString(),
                 updated_at: new Date().toISOString(),
-              })
-            }
+              }
+              addEnvironment(newEnv)
+              try {
+                await invoke('save_environment', { env: newEnv })
+              } catch (err) {
+                console.error('Failed to persist new environment:', err)
+              }
+            }}
           />
         </div>
       </header>
@@ -157,32 +202,35 @@ function App() {
         {sidebarOpen && (
           <aside className="app-sidebar">
             <CollectionTree
-              collections={mockCollections}
+              collections={collections}
               onSelectRequest={(collectionId: string, requestId: string) => {
-                const collection = mockCollections.find((c) => c.id === collectionId)
+                const collection = collections.find((c) => c.id === collectionId)
                 const item = collection?.items.find((i) => i.id === requestId)
-                if (item && item.type === 'request') {
+                if (item && (item.type === 'request' || (item as any).method)) {
+                  const req = item.request || (item as any)
                   updateRequest({
                     id: item.id,
                     name: item.name,
-                    method: item.method,
-                    url: item.url,
-                    headers: item.headers,
-                    params: item.params,
-                    body: item.body,
+                    method: req.method || 'GET',
+                    url: req.url || '',
+                    headers: req.headers || [],
+                    params: req.params || [],
+                    body: req.body || { mode: 'none', content: '' },
+                    auth: req.auth,
                   })
                 }
               }}
               onReorder={(collectionId: string, newItems) => {
-                // Update local mock state and persist.
-                const c = mockCollections.find((c) => c.id === collectionId) as
-                  | { items: typeof newItems; id: string; name: string; description: string; auth: unknown; headers: unknown; variables: unknown }
-                  | undefined
-                if (c) (c as any).items = newItems
-                // Fire-and-forget persist to disk.
-                invoke('save_collection', { collection: c, save: true }).catch(
-                  (err) => console.error('Failed to save reordered collection:', err)
+                const updated = collections.map((c) =>
+                  c.id === collectionId ? { ...c, items: newItems } : c
                 )
+                setCollections(updated)
+                const c = updated.find((col) => col.id === collectionId)
+                if (c) {
+                  invoke('save_collection', { collection: c }).catch((err) =>
+                    console.error('Failed to save reordered collection:', err)
+                  )
+                }
               }}
             />
           </aside>
