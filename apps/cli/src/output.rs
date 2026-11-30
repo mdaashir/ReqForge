@@ -3,21 +3,10 @@
 use crate::OutputFormat;
 use colored::Colorize;
 use comfy_table::Table;
-use std::fmt::Write;
 
 pub fn print_header(text: &str, format: OutputFormat) {
-    match format {
-        OutputFormat::Human => {
-            println!("\n{}", text.bold().underline());
-        }
-        OutputFormat::Json | OutputFormat::Junit => {}
-    }
-}
-
-pub fn print_success(text: &str, format: OutputFormat) {
-    match format {
-        OutputFormat::Human => println!("{} {}", "✓".green().bold(), text),
-        _ => {}
+    if format == OutputFormat::Human {
+        println!("\n{}", text.bold().underline());
     }
 }
 
@@ -29,9 +18,8 @@ pub fn print_error(text: &str, format: OutputFormat) {
 }
 
 pub fn print_info(text: &str, format: OutputFormat) {
-    match format {
-        OutputFormat::Human => println!("{} {}", "→".cyan(), text),
-        _ => {}
+    if format == OutputFormat::Human {
+        println!("{} {}", "→".cyan(), text);
     }
 }
 
