@@ -30,6 +30,33 @@ import { cn } from '../../lib/utils'
 import { Button } from '../primitives/Button'
 import type { Collection, CollectionItem } from '../../types'
 
+export function reorderCollectionItems(
+  items: CollectionItem[],
+  activeId: string,
+  overId: string
+): CollectionItem[] | null {
+  const activeIndex = items.findIndex((item) => item.id === activeId)
+  const overIndex = items.findIndex((item) => item.id === overId)
+
+  if (activeIndex !== -1 && overIndex !== -1) {
+    return arrayMove(items, activeIndex, overIndex)
+  }
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]
+    if (!item || item.type !== 'folder') continue
+
+    const reorderedChildren = reorderCollectionItems(item.children ?? [], activeId, overId)
+    if (!reorderedChildren) continue
+
+    return items.map((current, currentIndex) =>
+      currentIndex === index ? { ...item, children: reorderedChildren } : current
+    )
+  }
+
+  return null
+}
+
 export interface CollectionTreeProps {
   collections: Collection[]
   selectedRequestId?: string
@@ -303,12 +330,12 @@ export const CollectionTree = React.forwardRef<HTMLDivElement, CollectionTreePro
       const collection = collections.find((c) => c.id === collectionId)
       if (!collection) return
 
-      const oldIndex = collection.items.findIndex((i) => i.id === active.id)
-      const newIndex = collection.items.findIndex((i) => i.id === over.id)
-      if (oldIndex === -1 || newIndex === -1) return
-
-      const newItems = arrayMove(collection.items, oldIndex, newIndex)
-      onReorder(collectionId, newItems)
+      const newItems = reorderCollectionItems(
+        collection.items,
+        String(active.id),
+        String(over.id)
+      )
+      if (newItems) onReorder(collectionId, newItems)
     }
 
     return (
