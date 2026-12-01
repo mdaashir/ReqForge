@@ -130,15 +130,11 @@ function App() {
       // Load environments from Tauri if available
       try {
         const envNames = await invoke<string[]>('list_environments')
-        if (envNames && envNames.length > 0) {
-          const loadedEnvs = await Promise.all(
-            envNames.map((name) => invoke<Environment>('load_environment', { name }))
-          )
-          const valid = loadedEnvs.filter((e): e is Environment => Boolean(e && e.name))
-          if (valid.length > 0) {
-            setEnvironments(valid)
-          }
-        }
+        const loadedEnvs = await Promise.all(
+          (envNames ?? []).map((name) => invoke<Environment>('load_environment', { name }))
+        )
+        const valid = loadedEnvs.filter((e): e is Environment => Boolean(e && e.name))
+        setEnvironments(valid)
       } catch (err) {
         console.warn('Could not load environments from Tauri:', err)
       }
