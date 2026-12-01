@@ -24,6 +24,7 @@ import {
   type GrpcMethod,
   type Collection,
   type Environment,
+  findCollectionRequest,
 } from '@reqforge/ui'
 import './App.css'
 
@@ -201,18 +202,15 @@ function App() {
               collections={collections}
               onSelectRequest={(collectionId: string, requestId: string) => {
                 const collection = collections.find((c) => c.id === collectionId)
-                const item = collection?.items.find((i) => i.id === requestId)
-                if (item && (item.type === 'request' || (item as any).method)) {
-                  const req = item.request || (item as any)
+                const found = collection && findCollectionRequest(collection.items, requestId)
+                if (found) {
                   updateRequest({
-                    id: item.id,
-                    name: item.name,
-                    method: req.method || 'GET',
-                    url: req.url || '',
-                    headers: req.headers || [],
-                    params: req.params || [],
-                    body: req.body || { mode: 'none', content: '' },
-                    auth: req.auth,
+                    ...found.request,
+                    method: found.request.method || 'GET',
+                    url: found.request.url || '',
+                    headers: found.request.headers || [],
+                    params: found.request.params || [],
+                    body: found.request.body || { mode: 'none', content: '' },
                   })
                 }
               }}
