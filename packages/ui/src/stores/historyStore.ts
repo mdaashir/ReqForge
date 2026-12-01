@@ -1,5 +1,8 @@
 import { create } from 'zustand'
 import { invoke } from '@tauri-apps/api/core'
+import type { Request } from '../types'
+
+export type ReplayResult = { success: true; request: Request } | { success: false; error: string }
 
 export interface HistoryItem {
   id: string
@@ -22,7 +25,7 @@ interface HistoryState {
   clear: () => Promise<void>
   record: (entry: HistoryItem) => Promise<void>
   setSearchQuery: (q: string) => void
-  replay: (id: string) => Promise<void>
+  replay: (id: string) => Promise<ReplayResult>
 }
 
 /**
@@ -82,18 +85,23 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     }
   },
 
-  setSearchQuery: (q) => set({ searchQuery: q }),
+  setSearchQuery: q => set({ searchQuery: q }),
 
   /**
    * Re-send a previously executed request. The Rust side looks up the full
    * request payload from history and returns it; the caller is expected to
    * feed it back into `useRequest` to actually fire it.
    */
-  replay: async (id: string): Promise<void> => {
+  replay: async (id: string): Promise<ReplayResult> => {
     try {
-      await invoke('replay_history', { id })
+      const request = await invoke<Request>('replay_history', { id })
+      return { success: true, request }
     } catch (err) {
       console.error('Failed to replay history item:', err)
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
     }
   },
 }))
