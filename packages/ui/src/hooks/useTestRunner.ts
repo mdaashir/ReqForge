@@ -7,6 +7,7 @@ interface TestState {
   assertions: Assertion[]
   results: TestResult[] | null
   loading: boolean
+  error: string | null
 
   setAssertions: (assertions: Assertion[]) => void
   addAssertion: (assertion: Assertion) => void
@@ -14,6 +15,7 @@ interface TestState {
   updateAssertion: (id: string, patch: Partial<Assertion>) => void
   setResults: (results: TestResult[] | null) => void
   setLoading: (loading: boolean) => void
+  setError: (error: string | null) => void
   reset: () => void
 }
 
@@ -21,6 +23,7 @@ const useTestStore = create<TestState>((set) => ({
   assertions: [],
   results: null,
   loading: false,
+  error: null,
 
   setAssertions: (assertions) => set({ assertions }),
   addAssertion: (assertion) =>
@@ -37,7 +40,8 @@ const useTestStore = create<TestState>((set) => ({
     })),
   setResults: (results) => set({ results }),
   setLoading: (loading) => set({ loading }),
-  reset: () => set({ assertions: [], results: null, loading: false }),
+  setError: (error) => set({ error }),
+  reset: () => set({ assertions: [], results: null, loading: false, error: null }),
 }))
 
 /**
@@ -51,6 +55,8 @@ export function useTestRunner() {
     assertions,
     results,
     loading,
+    error,
+    setError,
     addAssertion,
     removeAssertion,
     updateAssertion,
@@ -61,12 +67,14 @@ export function useTestRunner() {
 
   const runTests = useCallback(
     async (response: ApiResponse) => {
+      setError(null)
       if (assertions.length === 0) {
         setResults([])
         return
       }
 
       setLoading(true)
+      setResults(null)
       try {
         const result = await invoke<TestResult>('run_tests', {
           response,
@@ -78,13 +86,12 @@ export function useTestRunner() {
         })
         setResults([result])
       } catch (err) {
-        console.error('Test run failed:', err)
-        setResults(null)
+        setError(err instanceof Error ? err.message : String(err))
       } finally {
         setLoading(false)
       }
     },
-    [assertions, setLoading, setResults]
+    [assertions, setError, setLoading, setResults]
   )
 
   const addQuickAssertion = useCallback(
@@ -123,6 +130,7 @@ export function useTestRunner() {
     assertions,
     results,
     loading,
+    error,
     addQuickAssertion,
     removeAssertion,
     updateAssertion,
