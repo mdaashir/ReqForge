@@ -128,12 +128,57 @@ export interface ApiResponse {
 /**
  * Collection item (folder or request)
  */
-export interface CollectionItem {
+export type CollectionRequestItem = {
   id: string
   name: string
-  type: 'folder' | 'request'
-  children?: CollectionItem[]
+  type: 'request'
   request?: Request
+} & Partial<Omit<Request, 'id' | 'name'>>
+
+export interface CollectionFolderItem {
+  id: string
+  name: string
+  type: 'folder'
+  children?: CollectionItem[]
+  method?: never
+  url?: never
+  request?: never
+}
+
+export type CollectionItem = CollectionRequestItem | CollectionFolderItem
+
+export function findCollectionRequest(
+  items: CollectionItem[],
+  requestId: string
+): { item: CollectionRequestItem; request: Request } | undefined {
+  for (const item of items) {
+    if (item.type === 'folder') {
+      const found = findCollectionRequest(item.children ?? [], requestId)
+      if (found) return found
+      continue
+    }
+
+    if (item.id !== requestId) continue
+
+    const { request: nestedRequest, type: _type, ...flattenedRequest } = item
+    const request: Request = {
+      ...flattenedRequest,
+      ...nestedRequest,
+      id: nestedRequest?.id ?? item.id,
+      name: nestedRequest?.name ?? item.name,
+      method: nestedRequest?.method ?? item.method ?? 'GET',
+      url: nestedRequest?.url ?? item.url ?? '',
+      headers: nestedRequest?.headers ?? item.headers ?? [],
+      params: nestedRequest?.params ?? item.params ?? [],
+      body: nestedRequest?.body ?? item.body ?? { mode: 'none', content: '' },
+      followRedirects: nestedRequest?.followRedirects ?? item.followRedirects ?? true,
+      verifySSL: nestedRequest?.verifySSL ?? item.verifySSL ?? true,
+    }
+
+    return { item, request }
+  }
+
+  return undefined
 }
 
 /**

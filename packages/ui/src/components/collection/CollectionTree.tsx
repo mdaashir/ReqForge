@@ -51,6 +51,10 @@ interface SortableItemProps {
   onCreateRequest?: (collectionId: string) => void
 }
 
+interface SortableFolderItemProps extends Omit<SortableItemProps, 'item'> {
+  item: Extract<CollectionItem, { type: 'folder' }>
+}
+
 function SortableRequestItem({
   item,
   collectionId,
@@ -128,7 +132,7 @@ function SortableFolderItem({
   selectedRequestId,
   onSelectRequest,
   onCreateRequest,
-}: SortableItemProps) {
+}: SortableFolderItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id })
 
@@ -269,7 +273,7 @@ const VirtualizedItemList = React.memo(function VirtualizedItemList({
 
 function SortableTreeItem(props: SortableItemProps) {
   if (props.item.type === 'folder') {
-    return <SortableFolderItem {...props} />
+    return <SortableFolderItem {...props} item={props.item} />
   }
   return <SortableRequestItem {...props} />
 }
