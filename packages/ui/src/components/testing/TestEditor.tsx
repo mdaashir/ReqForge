@@ -31,6 +31,7 @@ export const TestEditor = React.forwardRef<HTMLDivElement, TestEditorProps>(
       assertions,
       results,
       loading,
+      error,
       addQuickAssertion,
       removeAssertion,
       updateAssertion,
@@ -53,7 +54,7 @@ export const TestEditor = React.forwardRef<HTMLDivElement, TestEditorProps>(
           <Button
             onClick={handleRun}
             size="sm"
-            disabled={!response || assertions.length === 0}
+            disabled={!response || assertions.length === 0 || loading}
             data-testid="run-tests-button"
           >
             <Play className="h-3 w-3 mr-1" />
@@ -101,6 +102,12 @@ export const TestEditor = React.forwardRef<HTMLDivElement, TestEditorProps>(
             Add assertion
           </Button>
         </div>
+
+        {error && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            Could not run tests: {error}
+          </p>
+        )}
 
         {results && (
           <div className="mt-4">

@@ -109,13 +109,15 @@ fn get_app_name() -> String {
     env!("CARGO_PKG_NAME").to_string()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IpcResponse {
     status: u16,
     status_text: String,
     headers: std::collections::HashMap<String, String>,
     body: String,
+    // Display text is lossy; keep the captured bytes for assertion evaluation.
+    body_bytes: Vec<u8>,
     cookies: Vec<IpcCookie>,
     timing: IpcResponseTiming,
     size: IpcResponseSize,
@@ -125,7 +127,7 @@ struct IpcResponse {
     is_text: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IpcCookie {
     name: String,
@@ -137,7 +139,7 @@ struct IpcCookie {
     expires: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IpcResponseTiming {
     dns_ms: u64,
@@ -149,7 +151,7 @@ struct IpcResponseTiming {
     total_ms: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct IpcResponseSize {
     headers: u64,
@@ -164,6 +166,7 @@ impl From<CoreResponse> for IpcResponse {
             status_text: response.status_text,
             headers: response.headers,
             body: String::from_utf8_lossy(&response.body.content).into_owned(),
+            body_bytes: response.body.content,
             cookies: response
                 .cookies
                 .into_iter()
@@ -199,6 +202,52 @@ impl From<CoreResponse> for IpcResponse {
     }
 }
 
+impl From<IpcResponse> for CoreResponse {
+    fn from(response: IpcResponse) -> Self {
+        use reqforge_core::request::{Cookie, ResponseBody, ResponseSize, ResponseTiming};
+
+        Self {
+            status: response.status,
+            status_text: response.status_text,
+            headers: response.headers,
+            body: ResponseBody {
+                content: response.body_bytes,
+                content_type: response.content_type,
+                is_text: response.is_text,
+            },
+            cookies: response
+                .cookies
+                .into_iter()
+                .map(|cookie| Cookie {
+                    name: cookie.name,
+                    value: cookie.value,
+                    domain: cookie.domain,
+                    path: cookie.path,
+                    secure: cookie.secure,
+                    http_only: cookie.http_only,
+                    expires: cookie.expires,
+                })
+                .collect(),
+            timing: ResponseTiming {
+                dns_ms: response.timing.dns_ms,
+                connect_ms: response.timing.connect_ms,
+                tls_ms: response.timing.tls_ms,
+                send_ms: response.timing.send_ms,
+                wait_ms: response.timing.wait_ms,
+                receive_ms: response.timing.receive_ms,
+                total_ms: response.timing.total_ms,
+            },
+            size: ResponseSize {
+                headers: response.size.headers,
+                body: response.size.body,
+                total: response.size.total,
+            },
+            url: response.url,
+            protocol: response.protocol,
+        }
+    }
+}
+
 /// Send an HTTP request through the core engine and map its response to the UI IPC contract.
 #[command]
 async fn send_request(request: CoreRequest) -> CoreResult<IpcResponse> {
@@ -210,14 +259,34 @@ async fn send_request(request: CoreRequest) -> CoreResult<IpcResponse> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TestAssertionPayload {
-    StatusCode { expected: u16 },
-    ResponseTime { max_ms: u64 },
-    BodyContains { substring: String },
-    BodyMatches { pattern: String },
-    HeaderEquals { header: String, expected: String },
-    HeaderContains { header: String, substring: String },
-    JsonPath { path: String, expected: String },
-    ContentType { expected: String },
+    StatusCode {
+        expected: u16,
+    },
+    ResponseTime {
+        #[serde(rename = "maxMs")]
+        max_ms: u64,
+    },
+    BodyContains {
+        substring: String,
+    },
+    BodyMatches {
+        pattern: String,
+    },
+    HeaderEquals {
+        header: String,
+        expected: String,
+    },
+    HeaderContains {
+        header: String,
+        substring: String,
+    },
+    JsonPath {
+        path: String,
+        expected: String,
+    },
+    ContentType {
+        expected: String,
+    },
 }
 
 impl From<TestAssertionPayload> for AssertionType {
@@ -253,6 +322,7 @@ pub struct AssertionInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TestRunResult {
     pub name: String,
     pub status: TestStatus,
@@ -271,10 +341,11 @@ pub struct AssertionResultPayload {
 /// Run a set of assertions against an already-captured response
 #[command]
 fn run_tests(
-    response: CoreResponse,
+    response: IpcResponse,
     suite_name: String,
     assertions: Vec<AssertionInput>,
 ) -> CoreResult<TestRunResult> {
+    let response = CoreResponse::from(response);
     let mut runner = TestRunner::new(&suite_name);
     for a in assertions {
         runner = runner.add(Assertion {
@@ -616,6 +687,40 @@ mod tests {
         assert_eq!(ui_response["body"], "{\"ok\":true}");
         assert_eq!(ui_response["timing"]["totalMs"], 21);
         assert!(payload.get("status_text").is_none());
+    }
+
+    #[test]
+    fn test_ui_response_payload_runs_response_time_assertion() {
+        let core_response = CoreResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: std::collections::HashMap::new(),
+            body: reqforge_core::request::ResponseBody {
+                content: b"ok".to_vec(),
+                content_type: Some("text/plain".to_string()),
+                is_text: true,
+            },
+            cookies: Vec::new(),
+            timing: reqforge_core::ResponseTiming {
+                total_ms: 25,
+                ..Default::default()
+            },
+            size: reqforge_core::request::ResponseSize::default(),
+            url: "http://127.0.0.1/test".to_string(),
+            protocol: "HTTP/1.1".to_string(),
+        };
+        let response_payload = serde_json::to_value(IpcResponse::from(core_response)).unwrap();
+        let response: IpcResponse = serde_json::from_value(response_payload).unwrap();
+        let assertions: Vec<AssertionInput> = serde_json::from_value(serde_json::json!([
+            {"name": "fast enough", "type": "response_time", "maxMs": 100}
+        ]))
+        .expect("UI response-time assertion uses camelCase maxMs");
+
+        let result = run_tests(response, "Request Tests".to_string(), assertions).unwrap();
+
+        assert_eq!(result.status, TestStatus::Passed);
+        assert_eq!(result.assertions.len(), 1);
+        assert!(result.assertions[0].passed);
     }
 
     #[test]

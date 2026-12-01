@@ -116,6 +116,7 @@ export interface ApiResponse {
   statusText: string
   headers: Record<string, string>
   body: string
+  bodyBytes: number[]
   cookies: Cookie[]
   timing: ResponseTiming
   size: ResponseSize
