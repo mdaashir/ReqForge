@@ -109,11 +109,101 @@ fn get_app_name() -> String {
     env!("CARGO_PKG_NAME").to_string()
 }
 
-/// Send an HTTP request through the core engine
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcResponse {
+    status: u16,
+    status_text: String,
+    headers: std::collections::HashMap<String, String>,
+    body: String,
+    cookies: Vec<IpcCookie>,
+    timing: IpcResponseTiming,
+    size: IpcResponseSize,
+    url: String,
+    protocol: String,
+    content_type: Option<String>,
+    is_text: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcCookie {
+    name: String,
+    value: String,
+    domain: String,
+    path: String,
+    secure: bool,
+    http_only: bool,
+    expires: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcResponseTiming {
+    dns_ms: u64,
+    connect_ms: u64,
+    tls_ms: u64,
+    send_ms: u64,
+    wait_ms: u64,
+    receive_ms: u64,
+    total_ms: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcResponseSize {
+    headers: u64,
+    body: u64,
+    total: u64,
+}
+
+impl From<CoreResponse> for IpcResponse {
+    fn from(response: CoreResponse) -> Self {
+        Self {
+            status: response.status,
+            status_text: response.status_text,
+            headers: response.headers,
+            body: String::from_utf8_lossy(&response.body.content).into_owned(),
+            cookies: response
+                .cookies
+                .into_iter()
+                .map(|cookie| IpcCookie {
+                    name: cookie.name,
+                    value: cookie.value,
+                    domain: cookie.domain,
+                    path: cookie.path,
+                    secure: cookie.secure,
+                    http_only: cookie.http_only,
+                    expires: cookie.expires,
+                })
+                .collect(),
+            timing: IpcResponseTiming {
+                dns_ms: response.timing.dns_ms,
+                connect_ms: response.timing.connect_ms,
+                tls_ms: response.timing.tls_ms,
+                send_ms: response.timing.send_ms,
+                wait_ms: response.timing.wait_ms,
+                receive_ms: response.timing.receive_ms,
+                total_ms: response.timing.total_ms,
+            },
+            size: IpcResponseSize {
+                headers: response.size.headers,
+                body: response.size.body,
+                total: response.size.total,
+            },
+            url: response.url,
+            protocol: response.protocol,
+            content_type: response.body.content_type,
+            is_text: response.body.is_text,
+        }
+    }
+}
+
+/// Send an HTTP request through the core engine and map its response to the UI IPC contract.
 #[command]
-async fn send_request(request: CoreRequest) -> CoreResult<CoreResponse> {
+async fn send_request(request: CoreRequest) -> CoreResult<IpcResponse> {
     let handler = HttpHandler::new();
-    handler.send(request).await
+    handler.send(request).await.map(Into::into)
 }
 
 /// Test assertion payload from the frontend (matches `AssertionConfig`)
@@ -473,6 +563,60 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ipc_response_matches_ui_camelcase_contract() {
+        let response = CoreResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: std::collections::HashMap::new(),
+            body: reqforge_core::request::ResponseBody {
+                content: b"{\"ok\":true}".to_vec(),
+                content_type: Some("application/json".to_string()),
+                is_text: true,
+            },
+            cookies: vec![reqforge_core::request::Cookie {
+                name: "session".to_string(),
+                value: "abc".to_string(),
+                domain: "example.com".to_string(),
+                path: "/".to_string(),
+                secure: true,
+                http_only: true,
+                expires: None,
+            }],
+            timing: reqforge_core::ResponseTiming {
+                dns_ms: 1,
+                connect_ms: 2,
+                tls_ms: 3,
+                send_ms: 4,
+                wait_ms: 5,
+                receive_ms: 6,
+                total_ms: 21,
+            },
+            size: reqforge_core::request::ResponseSize {
+                headers: 10,
+                body: 11,
+                total: 21,
+            },
+            url: "https://example.com".to_string(),
+            protocol: "HTTP/1.1".to_string(),
+        };
+
+        let payload = serde_json::to_value(IpcResponse::from(response)).unwrap();
+        assert_eq!(payload["statusText"], "OK");
+        assert_eq!(payload["body"], "{\"ok\":true}");
+        assert_eq!(payload["contentType"], "application/json");
+        assert_eq!(payload["isText"], true);
+        assert_eq!(payload["timing"]["dnsMs"], 1);
+        assert_eq!(payload["timing"]["totalMs"], 21);
+        assert_eq!(payload["size"]["total"], 21);
+        assert_eq!(payload["cookies"][0]["httpOnly"], true);
+        let ui_response: serde_json::Value = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(ui_response["statusText"], "OK");
+        assert_eq!(ui_response["body"], "{\"ok\":true}");
+        assert_eq!(ui_response["timing"]["totalMs"], 21);
+        assert!(payload.get("status_text").is_none());
+    }
 
     #[test]
     fn test_ipc_deserialize_ui_request_payload() {
