@@ -18,6 +18,7 @@ import {
   GrpcEditor,
   useRequest,
   useEnvironmentStore,
+  useSettingsStore,
   useUIStore,
   useKeyboard,
   type AuthConfig,
@@ -50,6 +51,8 @@ function App() {
     redo,
   } = useRequest()
   const { sidebarOpen } = useUIStore()
+  const verifySsl = useSettingsStore((state) => state.verifySsl)
+  const updateSetting = useSettingsStore((state) => state.update)
   const {
     environments,
     activeEnvironmentId,
@@ -275,7 +278,17 @@ function App() {
         )}
 
         <main className="app-main">
-          <div className="flex items-center justify-end mb-2 gap-2">
+          <div className="flex items-center justify-end mb-2 gap-4">
+            <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+              <input
+                type="checkbox"
+                checked={verifySsl}
+                onChange={(event) => updateSetting('verifySsl', event.target.checked)}
+                aria-label="Verify SSL certificates"
+                data-testid="verify-ssl-setting"
+              />
+              Verify SSL certificates
+            </label>
             <button
               type="button"
               onClick={() => {

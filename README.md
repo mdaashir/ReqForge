@@ -7,7 +7,7 @@ A modern, open-source API development platform. Desktop-first (Tauri) + CLI comp
 | Category | Capabilities |
 |----------|-------------|
 | **Protocols** | HTTP/1.1-3, GraphQL, WebSocket, gRPC-Web, SSE, MQTT, Kafka, TCP/UDP, SOAP |
-| **Request editor** | Method, URL, headers, query params, body (JSON/XML/form/binary/GraphQL), auth, scripts |
+| **Request editor** | Method, URL, headers, query params, body (JSON/XML/form/binary/GraphQL), auth, scripts, configurable SSL verification |
 | **Auth** | API Key, Bearer, Basic, OAuth 2.0 (PKCE), JWT (HS256/RS256), AWS Signature V4 |
 | **Testing** | 9 assertion types + JSON Schema validation + snapshot testing + 4 report formats |
 | **Scripting** | Pre-request / post-response scripts via Rhai engine with `rf.*` API |
