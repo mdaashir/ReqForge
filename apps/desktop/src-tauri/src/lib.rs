@@ -793,11 +793,19 @@ mod tests {
                 "name": "Untitled Request",
                 "method": "GET",
                 "url": "https://httpbin.org/get",
-                "headers": [],
-                "params": [],
-                "body": { "mode": "none", "content": "" },
-                "followRedirects": true,
-                "verifySSL": true
+                "headers": [{ "key": "x-test", "value": "enabled", "enabled": true }],
+                "params": [{ "key": "page", "value": "2", "enabled": true }],
+                "body": { "mode": "json", "contentType": "application/json", "content": "{\"ok\":true}" },
+                "auth": { "auth_type": "bearer", "config": { "token": "ipc-token" } },
+                "settings": {
+                    "timeout_ms": 4321,
+                    "follow_redirects": false,
+                    "max_redirects": 4,
+                    "verify_ssl": false,
+                    "proxy_url": "http://127.0.0.1:8080",
+                    "retry_count": 2,
+                    "retry_delay_ms": 250
+                }
             }
         });
 
@@ -813,8 +821,39 @@ mod tests {
         assert_eq!(args.request.name, "Untitled Request");
         assert_eq!(args.request.url, "https://httpbin.org/get");
         assert_eq!(args.request.method, reqforge_core::HttpMethod::Get);
-        assert_eq!(args.request.settings.follow_redirects, true);
-        assert_eq!(args.request.settings.verify_ssl, true);
+        assert_eq!(args.request.headers[0].key, "x-test");
+        assert_eq!(args.request.params[0].value, "2");
+        assert_eq!(
+            args.request.body.content_type.as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(args.request.body.content, "{\"ok\":true}");
+        assert_eq!(
+            args.request.auth.as_ref().unwrap().auth_type,
+            reqforge_core::request::AuthType::Bearer
+        );
+        assert_eq!(
+            args.request.auth.as_ref().unwrap().config["token"],
+            "ipc-token"
+        );
+        assert_eq!(args.request.settings.timeout_ms, Some(4321));
+        assert_eq!(args.request.settings.follow_redirects, false);
+        assert_eq!(args.request.settings.max_redirects, 4);
+        assert_eq!(args.request.settings.verify_ssl, false);
+        assert_eq!(
+            args.request.settings.proxy_url.as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(args.request.settings.retry_count, 2);
+        assert_eq!(args.request.settings.retry_delay_ms, 250);
+
+        let legacy_body: reqforge_core::request::Body = serde_json::from_value(serde_json::json!({
+            "content_type": "text/plain",
+            "content": "legacy",
+            "mode": "text"
+        }))
+        .expect("legacy persisted body content_type remains supported");
+        assert_eq!(legacy_body.content_type.as_deref(), Some("text/plain"));
     }
 
     fn test_workspace_path(label: &str) -> PathBuf {
