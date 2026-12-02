@@ -538,6 +538,19 @@ fn save_environment(state: tauri::State<'_, AppState>, env: Environment) -> Core
         .map_err(|e| reqforge_core::Error::other(e.to_string()))
 }
 
+/// Rename an environment while preserving its data and preventing destination collisions.
+#[command]
+fn rename_environment(
+    state: tauri::State<'_, AppState>,
+    old_name: String,
+    env: Environment,
+) -> CoreResult<()> {
+    let storage = state.env_storage()?;
+    storage
+        .rename(&old_name, &env)
+        .map_err(|e| reqforge_core::Error::other(e.to_string()))
+}
+
 /// Load an environment from disk
 #[command]
 fn load_environment(state: tauri::State<'_, AppState>, name: String) -> CoreResult<Environment> {
@@ -637,6 +650,7 @@ pub fn run() {
             search_history,
             clear_history,
             save_environment,
+            rename_environment,
             load_environment,
             list_environments,
             delete_environment,
@@ -742,6 +756,32 @@ mod tests {
         assert_eq!(result.status, TestStatus::Passed);
         assert_eq!(result.assertions.len(), 1);
         assert!(result.assertions[0].passed);
+    }
+
+    #[test]
+    fn test_ipc_deserialize_rename_environment_payload() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RenameEnvironmentArgs {
+            old_name: String,
+            env: Environment,
+        }
+
+        let payload = serde_json::json!({
+            "oldName": "dev",
+            "env": {
+                "id": "environment-id",
+                "name": "staging",
+                "variables": [],
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        let args: RenameEnvironmentArgs = serde_json::from_value(payload).unwrap();
+
+        assert_eq!(args.old_name, "dev");
+        assert_eq!(args.env.name, "staging");
+        assert_eq!(args.env.id, "environment-id");
     }
 
     #[test]

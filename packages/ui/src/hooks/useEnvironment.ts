@@ -3,6 +3,7 @@ import type { Environment } from '../types'
 
 export interface UseEnvironmentReturn {
   save: (env: Environment) => Promise<void>
+  renameEnv: (oldName: string, env: Environment) => Promise<void>
   load: (name: string) => Promise<Environment>
   list: () => Promise<string[]>
   deleteEnv: (name: string) => Promise<void>
@@ -18,6 +19,10 @@ export function useEnvironment(): UseEnvironmentReturn {
     await invoke('save_environment', { env })
   }
 
+  const renameEnv = async (oldName: string, env: Environment): Promise<void> => {
+    await invoke('rename_environment', { oldName, env })
+  }
+
   const load = async (name: string): Promise<Environment> => {
     return await invoke('load_environment', { name })
   }
@@ -30,5 +35,5 @@ export function useEnvironment(): UseEnvironmentReturn {
     await invoke('delete_environment', { name })
   }
 
-  return { save, load, list, deleteEnv }
+  return { save, renameEnv, load, list, deleteEnv }
 }

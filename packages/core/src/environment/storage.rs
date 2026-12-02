@@ -37,6 +37,27 @@ impl EnvironmentStorage {
         Ok(())
     }
 
+    pub fn rename(&self, old_name: &str, env: &Environment) -> Result<(), EnvironmentError> {
+        if old_name == env.name {
+            return self.save(env);
+        }
+
+        if self.exists(&env.name) {
+            return Err(EnvironmentError::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("Environment already exists: {}", env.name),
+            )));
+        }
+
+        self.save(env)?;
+        if let Err(error) = self.delete(old_name) {
+            let _ = self.delete(&env.name);
+            return Err(error);
+        }
+
+        Ok(())
+    }
+
     pub fn load(&self, name: &str) -> Result<Environment, EnvironmentError> {
         let path = self.env_path(name);
         if !path.exists() {
@@ -101,6 +122,62 @@ mod tests {
             "https://api.example.com"
         );
         assert_eq!(loaded.get("TOKEN").unwrap().value, "secret123");
+    }
+
+    #[test]
+    fn test_rename_moves_environment_file_and_preserves_updates() {
+        let temp = TempDir::new().unwrap();
+        let storage = EnvironmentStorage::new(temp.path()).unwrap();
+        let mut env = Environment::new("dev");
+        env.set("host", "dev.example.test");
+        storage.save(&env).unwrap();
+
+        env.name = "staging".to_string();
+        env.set("host", "staging.example.test");
+        storage.rename("dev", &env).unwrap();
+
+        assert!(!storage.exists("dev"));
+        assert_eq!(
+            storage.load("staging").unwrap().get("host").unwrap().value,
+            "staging.example.test"
+        );
+        assert_eq!(storage.list().unwrap(), vec!["staging"]);
+    }
+
+    #[test]
+    fn test_rename_refuses_to_overwrite_existing_environment() {
+        let temp = TempDir::new().unwrap();
+        let storage = EnvironmentStorage::new(temp.path()).unwrap();
+        let old = Environment::new("dev");
+        let existing = Environment::new("staging");
+        storage.save(&old).unwrap();
+        storage.save(&existing).unwrap();
+
+        let mut renamed = old;
+        renamed.name = "staging".to_string();
+        assert!(matches!(
+            storage.rename("dev", &renamed),
+            Err(EnvironmentError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists
+        ));
+        assert!(storage.exists("dev"));
+        assert_eq!(storage.load("staging").unwrap().id, existing.id);
+    }
+
+    #[test]
+    fn test_rename_same_name_updates_without_deleting() {
+        let temp = TempDir::new().unwrap();
+        let storage = EnvironmentStorage::new(temp.path()).unwrap();
+        let mut env = Environment::new("dev");
+        storage.save(&env).unwrap();
+
+        env.set("host", "dev.example.test");
+        storage.rename("dev", &env).unwrap();
+
+        assert!(storage.exists("dev"));
+        assert_eq!(
+            storage.load("dev").unwrap().get("host").unwrap().value,
+            "dev.example.test"
+        );
     }
 
     #[test]
