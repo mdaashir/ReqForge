@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Environment } from '../types'
+import { resolveActiveEnvironmentId } from './environmentSelection'
 
 interface EnvironmentState {
   environments: Environment[]
   activeEnvironmentId: string | null
+  environmentsLoaded: boolean
 
   setEnvironments: (environments: Environment[]) => void
   addEnvironment: (environment: Environment) => void
@@ -21,15 +23,17 @@ export const useEnvironmentStore = create<EnvironmentState>()(
     (set, get) => ({
       environments: [],
       activeEnvironmentId: null,
+      environmentsLoaded: false,
 
       setEnvironments: (environments) =>
         set((state) => ({
           environments,
-          activeEnvironmentId: environments.some(
-            (environment) => environment.id === state.activeEnvironmentId
-          )
-            ? state.activeEnvironmentId
-            : null,
+          environmentsLoaded: true,
+          activeEnvironmentId: resolveActiveEnvironmentId(
+            state.activeEnvironmentId,
+            environments,
+            true
+          ),
         })),
 
       addEnvironment: (environment) =>
@@ -51,10 +55,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
 
       setActiveEnvironment: (id) =>
         set((state) => ({
-          activeEnvironmentId:
-            id === null || state.environments.some((environment) => environment.id === id)
-              ? id
-              : null,
+          activeEnvironmentId: resolveActiveEnvironmentId(
+            id,
+            state.environments,
+            state.environmentsLoaded
+          ),
         })),
 
       getActiveEnvironment: () => {

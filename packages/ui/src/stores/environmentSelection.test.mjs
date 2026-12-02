@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { resolveActiveEnvironmentId } from './environmentSelection.ts'
 
 const storeSource = readFileSync(new URL('./environmentStore.ts', import.meta.url), 'utf8')
 const appSource = readFileSync(
@@ -8,27 +9,29 @@ const appSource = readFileSync(
   'utf8'
 )
 
-test('active environment selection is persisted independently of environment contents', () => {
-  assert.match(storeSource, /name: 'reqforge-environment-selection'/)
-  assert.match(
-    storeSource,
-    /partialize:\s*\(state\)\s*=>\s*\(\{\s*activeEnvironmentId:\s*state\.activeEnvironmentId\s*\}\)/
-  )
-  assert.doesNotMatch(storeSource, /partialize: \(state\) => \(\{ environments:/)
+const staging = {
+  id: 'staging-id',
+  name: 'staging',
+  variables: [],
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
+}
+
+test('a saved selection survives until the environment list has loaded', () => {
+  assert.equal(resolveActiveEnvironmentId(staging.id, [], false), staging.id)
 })
 
-test('loading environments preserves a valid saved selection and clears a missing one', () => {
-  assert.match(
-    storeSource,
-    /activeEnvironmentId: environments\.some\([\s\S]*?environment\.id === state\.activeEnvironmentId[\s\S]*?\? state\.activeEnvironmentId\s*: null/
-  )
-  assert.match(
-    storeSource,
-    /id === null\s*\|\|\s*state\.environments\.some\(\(environment\)\s*=>\s*environment\.id === id\)/
-  )
+test('the loaded list retains an existing selection and clears a stale one', () => {
+  assert.equal(resolveActiveEnvironmentId(staging.id, [staging], true), staging.id)
+  assert.equal(resolveActiveEnvironmentId('removed-id', [staging], true), null)
 })
 
-test('startup applies the backend environment list even when it is empty', () => {
+test('explicit No environment remains null and startup applies an empty list', () => {
+  assert.equal(resolveActiveEnvironmentId(null, [staging], true), null)
+  assert.match(
+    storeSource,
+    /partialize: \(state\) => \(\{ activeEnvironmentId: state\.activeEnvironmentId \}\)/
+  )
   assert.match(appSource, /const envNames = await invoke<string\[]>\('list_environments'\)/)
   assert.match(appSource, /setEnvironments\(valid\)/)
   assert.doesNotMatch(appSource, /if \(valid\.length > 0\)\s*\{\s*setEnvironments\(valid\)/)
