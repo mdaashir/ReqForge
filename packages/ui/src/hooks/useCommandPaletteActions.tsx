@@ -31,6 +31,7 @@ export interface UseCommandPaletteActionsParams {
   onOpenSettings?: () => void
   onOpenCodeSnippet?: () => void
   onCreateNewRequest?: () => void
+  onReplayRequest?: (request: Request) => void
   onClearHistory?: () => void
 }
 
@@ -158,7 +159,14 @@ export function useCommandPaletteActions(
         group: 'History',
         icon: <Copy className="h-3 w-3" />,
         keywords: ['repeat', 'replay'],
-        perform: () => replayHistoryItem(item.id),
+        perform: async () => {
+          const replay = await replayHistoryItem(item.id)
+          if (replay.success) {
+            params.onReplayRequest?.(replay.request)
+          } else {
+            throw new Error(replay.error)
+          }
+        },
       })
     }
 
