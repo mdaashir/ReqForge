@@ -151,9 +151,7 @@ function App() {
       // Load collections from Tauri if available
       try {
         const loaded = await invoke<Collection[]>('list_collections')
-        if (loaded && loaded.length > 0) {
-          setCollections(loaded)
-        }
+        setCollections(loaded ?? [])
       } catch (err) {
         console.warn('Could not load collections from Tauri, using default collections:', err)
       }
