@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { saveRequestToCollection } from '@reqforge/ui/lib/collectionRequest'
 import {
   UrlBar,
   ResponseViewer,
@@ -105,6 +106,35 @@ function App() {
   ]
 
   const [collections, setCollections] = useState<Collection[]>(mockCollections)
+  const [selectedCollectionRequest, setSelectedCollectionRequest] = useState<{
+    collectionId: string
+    requestId: string
+  } | null>(null)
+  const [savingRequest, setSavingRequest] = useState(false)
+  const [saveRequestError, setSaveRequestError] = useState<string | null>(null)
+
+  const saveSelectedRequest = async () => {
+    if (!selectedCollectionRequest) return
+
+    const updated = saveRequestToCollection(
+      collections,
+      selectedCollectionRequest.collectionId,
+      selectedCollectionRequest.requestId,
+      request
+    )
+    if (!updated) return
+
+    setSavingRequest(true)
+    setSaveRequestError(null)
+    try {
+      await invoke('save_collection', { collection: updated.collection })
+      setCollections(updated.collections)
+    } catch (err) {
+      setSaveRequestError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingRequest(false)
+    }
+  }
 
   useEffect(() => {
     const loadAppData = async () => {
@@ -204,6 +234,8 @@ function App() {
                 const collection = collections.find((c) => c.id === collectionId)
                 const found = collection && findCollectionRequest(collection.items, requestId)
                 if (found) {
+                  setSelectedCollectionRequest({ collectionId, requestId })
+                  setSaveRequestError(null)
                   updateRequest({
                     ...found.request,
                     method: found.request.method || 'GET',
@@ -268,6 +300,25 @@ function App() {
             loading={loading}
             className="mb-3"
           />
+
+          <div className="flex items-center justify-end mb-2 gap-2">
+            {saveRequestError && (
+              <span role="alert" className="text-sm text-red-600 dark:text-red-400">
+                {saveRequestError}
+              </span>
+            )}
+            {selectedCollectionRequest && (
+              <button
+                type="button"
+                onClick={saveSelectedRequest}
+                disabled={savingRequest}
+                className="text-xs px-2 py-1 rounded text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
+                data-testid="save-collection-request"
+              >
+                {savingRequest ? 'Saving…' : 'Save to collection'}
+              </button>
+            )}
+          </div>
 
           <Tabs defaultValue="params">
             <TabsList>
