@@ -55,7 +55,8 @@ pub fn build_resolver(
     let coll_vars: HashMap<String, String> = collection
         .variables
         .iter()
-        .map(|kv| (kv.key.clone(), kv.value.clone()))
+        .filter(|variable| variable.enabled)
+        .map(|variable| (variable.key.clone(), variable.value.clone()))
         .collect();
     resolver.set_collection(coll_vars);
 
@@ -365,12 +366,26 @@ mod tests {
         env_storage.save(&env).unwrap();
 
         let mut collection = Collection::new("API Tests");
-        collection.variables.push(reqforge_core::request::KeyValue {
-            key: "base_path".into(),
-            value: "/v1".into(),
-            enabled: true,
-            description: None,
-        });
+        collection.variables.extend([
+            reqforge_core::request::KeyValue {
+                key: "base_path".into(),
+                value: "/v1".into(),
+                enabled: true,
+                description: None,
+            },
+            reqforge_core::request::KeyValue {
+                key: "host".into(),
+                value: "disabled.example.com".into(),
+                enabled: false,
+                description: None,
+            },
+            reqforge_core::request::KeyValue {
+                key: "disabled_only".into(),
+                value: "must-not-resolve".into(),
+                enabled: false,
+                description: None,
+            },
+        ]);
 
         let resolver = build_resolver(&temp_dir, &collection, Some("staging")).unwrap();
 
@@ -384,6 +399,10 @@ mod tests {
             resolver.resolve("Bearer {{api_key}}").unwrap(),
             "Bearer secret-token"
         );
+        assert!(matches!(
+            resolver.resolve("{{disabled_only}}"),
+            Err(reqforge_core::Error::VariableNotFound(name)) if name == "disabled_only"
+        ));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
