@@ -30,7 +30,7 @@ export const EnvironmentManager = React.forwardRef<HTMLDivElement, EnvironmentMa
       updateEnvironment,
       removeEnvironment,
     } = useEnvironmentStore()
-    const { save, load, list, deleteEnv } = useEnvironment()
+    const { save, renameEnv, load, list, deleteEnv } = useEnvironment()
 
     const current = React.useMemo(
       () => environments.find((env) => env.id === activeEnvironmentId) || null,
@@ -115,7 +115,11 @@ export const EnvironmentManager = React.forwardRef<HTMLDivElement, EnvironmentMa
           updated_at: new Date().toISOString(),
         }
 
-        await save(env)
+        if (current && current.name !== env.name) {
+          await renameEnv(current.name, env)
+        } else {
+          await save(env)
+        }
         if (current) {
           updateEnvironment(current.id, env)
         } else {
