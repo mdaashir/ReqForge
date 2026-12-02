@@ -9,6 +9,7 @@ import {
   TabsTrigger,
   TabsContent,
   CollectionTree,
+  EnvironmentManager,
   EnvironmentSelector,
   AuthEditor,
   KeyValueEditor,
@@ -57,6 +58,7 @@ function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [grpcMode, setGrpcMode] = useState(false)
   const [grpcMethods, setGrpcMethods] = useState<GrpcMethod[]>([])
+  const [environmentManagerOpen, setEnvironmentManagerOpen] = useState(false)
 
   // Default demo collections for initial display or browser mode
   const mockCollections: Collection[] = [
@@ -136,6 +138,15 @@ function App() {
     }
   }
 
+  const reloadEnvironments = async () => {
+    const envNames = await invoke<string[]>('list_environments')
+    const loadedEnvs = await Promise.all(
+      (envNames ?? []).map((name) => invoke<Environment>('load_environment', { name }))
+    )
+    const valid = loadedEnvs.filter((e): e is Environment => Boolean(e && e.name))
+    setEnvironments(valid)
+  }
+
   useEffect(() => {
     const loadAppData = async () => {
       try {
@@ -158,12 +169,7 @@ function App() {
 
       // Load environments from Tauri if available
       try {
-        const envNames = await invoke<string[]>('list_environments')
-        const loadedEnvs = await Promise.all(
-          (envNames ?? []).map((name) => invoke<Environment>('load_environment', { name }))
-        )
-        const valid = loadedEnvs.filter((e): e is Environment => Boolean(e && e.name))
-        setEnvironments(valid)
+        await reloadEnvironments()
       } catch (err) {
         console.warn('Could not load environments from Tauri:', err)
       }
@@ -194,6 +200,17 @@ function App() {
     updateRequest({ auth })
   }
 
+  if (environmentManagerOpen) {
+    return (
+      <div className="app">
+        <EnvironmentManager
+          onClose={() => setEnvironmentManagerOpen(false)}
+          onSave={reloadEnvironments}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="app">
       <header className="app-header">
@@ -204,6 +221,7 @@ function App() {
             environments={environments}
             activeEnvironmentId={activeEnvironmentId}
             onSelectEnvironment={setActiveEnvironment}
+            onEditEnvironment={() => setEnvironmentManagerOpen(true)}
             onCreateEnvironment={async (name: string) => {
               const newEnv: Environment = {
                 id: crypto.randomUUID(),
