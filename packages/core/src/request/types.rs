@@ -122,6 +122,7 @@ impl Request {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Body {
+    #[serde(rename = "contentType", alias = "content_type")]
     pub content_type: Option<String>,
     pub content: String,
     pub mode: BodyMode,
