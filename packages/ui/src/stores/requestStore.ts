@@ -40,8 +40,6 @@ function createDefaultRequest(): Request {
     headers: [],
     params: [],
     body: { mode: 'none', content: '' },
-    followRedirects: true,
-    verifySSL: true,
   }
 }
 

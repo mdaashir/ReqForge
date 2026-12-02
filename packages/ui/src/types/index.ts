@@ -65,8 +65,8 @@ export interface Request {
   body: RequestBody
   auth?: AuthConfig
   timeout?: number
-  followRedirects: boolean
-  verifySSL: boolean
+  followRedirects?: boolean
+  verifySSL?: boolean
   preRequestScript?: string
   postResponseScript?: string
   testScript?: string
