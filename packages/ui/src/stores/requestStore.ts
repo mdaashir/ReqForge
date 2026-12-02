@@ -17,10 +17,10 @@ interface RequestState {
   response: ApiResponse | null
   loading: boolean
   error: string | null
-  /// Stack of past `request` values, oldest at index 0.
-  past: Request[]
-  /// Stack of future `request` values for redo.
-  future: Request[]
+  /// Stack of past request and collection-context snapshots, oldest at index 0.
+  past: Array<{ request: Request; collectionDefaults: CollectionRequestDefaults | null }>
+  /// Stack of future request and collection-context snapshots for redo.
+  future: Array<{ request: Request; collectionDefaults: CollectionRequestDefaults | null }>
 
   setRequest: (request: Request) => void
   setCollectionRequest: (request: Request, defaults: CollectionRequestDefaults) => void
@@ -59,7 +59,7 @@ export const useRequestStore = create<RequestState>((set, get) => {
    */
   const pushHistory = () => {
     const state = get()
-    const past = [...state.past, state.request]
+    const past = [...state.past, { request: state.request, collectionDefaults: state.collectionDefaults }]
     // Drop oldest entries past the limit.
     if (past.length > MAX_HISTORY) past.shift()
     set({ past, future: [] })
@@ -113,8 +113,16 @@ export const useRequestStore = create<RequestState>((set, get) => {
       if (state.past.length === 0) return
       const previous = state.past[state.past.length - 1]!
       const past = state.past.slice(0, -1)
-      const future = [...state.future, state.request]
-      set({ request: previous, collectionDefaults: null, past, future })
+      const future = [
+        ...state.future,
+        { request: state.request, collectionDefaults: state.collectionDefaults },
+      ]
+      set({
+        request: previous.request,
+        collectionDefaults: previous.collectionDefaults,
+        past,
+        future,
+      })
     },
 
     redo: () => {
@@ -122,8 +130,8 @@ export const useRequestStore = create<RequestState>((set, get) => {
       if (state.future.length === 0) return
       const next = state.future[state.future.length - 1]!
       const future = state.future.slice(0, -1)
-      const past = [...state.past, state.request]
-      set({ request: next, collectionDefaults: null, past, future })
+      const past = [...state.past, { request: state.request, collectionDefaults: state.collectionDefaults }]
+      set({ request: next.request, collectionDefaults: next.collectionDefaults, past, future })
     },
 
     canUndo: () => get().past.length > 0,
