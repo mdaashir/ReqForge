@@ -7,27 +7,48 @@ use crate::request::{
     AuthType, HttpMethod, Request, Response, ResponseBody, ResponseSize, ResponseTiming,
 };
 use crate::scripting;
-use reqwest::Client;
+use reqwest::{cookie::Jar, redirect::Policy, Client};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Request executor that handles sending HTTP requests.
 ///
 /// Performs variable resolution and auth application before sending.
 pub struct RequestExecutor {
-    client: Client,
+    clients: Arc<Mutex<HashMap<(bool, u32), Client>>>,
+    cookie_jar: Arc<Jar>,
 }
 
 impl RequestExecutor {
     /// Create a new request executor with default settings
     pub fn new() -> Result<Self> {
+        Ok(Self {
+            clients: Arc::new(Mutex::new(HashMap::new())),
+            cookie_jar: Arc::new(Jar::default()),
+        })
+    }
+
+    fn client_for(&self, follow_redirects: bool, max_redirects: u32) -> Result<Client> {
+        let key = (follow_redirects, max_redirects);
+        if let Some(client) = self.clients.lock().unwrap().get(&key).cloned() {
+            return Ok(client);
+        }
+
+        let redirect_policy = if follow_redirects {
+            Policy::limited(max_redirects as usize)
+        } else {
+            Policy::none()
+        };
         let client = Client::builder()
-            .cookie_store(true)
+            .cookie_provider(self.cookie_jar.clone())
             .user_agent("ReqForge/0.1.0")
+            .redirect(redirect_policy)
             .build()
             .map_err(|e| Error::connection(e.to_string()))?;
 
-        Ok(Self { client })
+        self.clients.lock().unwrap().insert(key, client.clone());
+        Ok(client)
     }
 
     /// Execute a request with the given variable resolver
@@ -218,10 +239,12 @@ impl RequestExecutor {
     async fn send(&self, request: Request) -> Result<Response> {
         let start = Instant::now();
 
-        // Build the request
-        let mut req_builder = self
-            .client
-            .request(Self::to_reqwest_method(request.method), &request.url);
+        // Build the request with a client whose redirect policy matches this request.
+        let client = self.client_for(
+            request.settings.follow_redirects,
+            request.settings.max_redirects,
+        )?;
+        let mut req_builder = client.request(Self::to_reqwest_method(request.method), &request.url);
 
         // Add headers
         for header in &request.headers {
@@ -381,5 +404,112 @@ fn extract_env_vars(resolver: &VariableResolver) -> HashMap<String, String> {
 impl Default for RequestExecutor {
     fn default() -> Self {
         Self::new().expect("Failed to create default RequestExecutor")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+    use tokio::task::JoinHandle;
+
+    async fn respond(mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
+        let mut request = Vec::new();
+        let mut chunk = [0_u8; 512];
+        loop {
+            let read = stream.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..read]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+
+        let request = String::from_utf8_lossy(&request);
+        let path = request
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .unwrap_or("/");
+        let (status, headers, body) = match path {
+            "/start" => (302, "Location: /middle\r\n", "start"),
+            "/middle" => (302, "Location: /final\r\n", "middle"),
+            _ => (200, "", "final"),
+        };
+        let response = format!(
+            "HTTP/1.1 {status} Test\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await?;
+        stream.shutdown().await
+    }
+
+    async fn redirect_server() -> (String, oneshot::Sender<()>, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown_rx => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((stream, _)) => {
+                            if let Err(error) = respond(stream).await {
+                                tracing::warn!(%error, "loopback redirect test server failed to respond");
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "loopback redirect test server failed to accept");
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        (format!("http://{address}"), shutdown_tx, server)
+    }
+
+    fn test_request(url: String, follow_redirects: bool, max_redirects: u32) -> Request {
+        let mut request = Request::new(HttpMethod::Get, url);
+        request.settings.follow_redirects = follow_redirects;
+        request.settings.max_redirects = max_redirects;
+        request
+    }
+
+    #[tokio::test]
+    async fn redirect_settings_control_following_and_limit() {
+        let (base_url, shutdown, server) = redirect_server().await;
+        let executor = RequestExecutor::new().unwrap();
+
+        let response = executor
+            .execute(test_request(format!("{base_url}/start"), false, 10))
+            .await
+            .unwrap();
+        assert_eq!(response.status, 302);
+        assert_eq!(
+            response.headers.get("location").map(String::as_str),
+            Some("/middle")
+        );
+
+        let error = executor
+            .execute(test_request(format!("{base_url}/start"), true, 1))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("redirect"));
+
+        let response = executor
+            .execute(test_request(format!("{base_url}/start"), true, 3))
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(String::from_utf8(response.body.content).unwrap(), "final");
+
+        let _ = shutdown.send(());
+        server.await.unwrap();
     }
 }
