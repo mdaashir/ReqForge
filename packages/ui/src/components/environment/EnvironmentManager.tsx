@@ -11,6 +11,7 @@ import type { Environment, KeyValue } from '../../types'
 export interface EnvironmentManagerProps {
   className?: string
   onClose?: () => void
+  onSave?: () => void | Promise<void>
 }
 
 /**
@@ -20,13 +21,14 @@ export interface EnvironmentManagerProps {
  * Environments are persisted to disk as YAML files.
  */
 export const EnvironmentManager = React.forwardRef<HTMLDivElement, EnvironmentManagerProps>(
-  ({ className, onClose }, ref) => {
+  ({ className, onClose, onSave }, ref) => {
     const {
       environments,
       activeEnvironmentId,
       setActiveEnvironment,
       addEnvironment,
       updateEnvironment,
+      removeEnvironment,
     } = useEnvironmentStore()
     const { save, load, list, deleteEnv } = useEnvironment()
 
@@ -121,6 +123,7 @@ export const EnvironmentManager = React.forwardRef<HTMLDivElement, EnvironmentMa
           setActiveEnvironment(env.id)
         }
         await loadAvailableEnvs()
+        await onSave?.()
         setError(null)
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
@@ -136,7 +139,10 @@ export const EnvironmentManager = React.forwardRef<HTMLDivElement, EnvironmentMa
       setError(null)
       try {
         await deleteEnv(name)
+        const deleted = environments.find((environment) => environment.name === name)
+        if (deleted) removeEnvironment(deleted.id)
         await loadAvailableEnvs()
+        await onSave?.()
         if (current?.name === name) {
           setActiveEnvironment(null)
           handleNew()
