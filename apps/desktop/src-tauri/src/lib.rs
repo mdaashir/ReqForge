@@ -10,7 +10,7 @@ use reqforge_core::{Collection, HttpHandler, ProtocolHandler, Result as CoreResu
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::command;
+use tauri::{command, Manager};
 
 mod keychain;
 mod oauth;
@@ -27,6 +27,12 @@ impl AppState {
         }
     }
 
+    fn with_workspace_root(path: PathBuf) -> Self {
+        Self {
+            workspace_root: Mutex::new(Some(path)),
+        }
+    }
+
     pub fn get_workspace_root(&self) -> PathBuf {
         let guard = self.workspace_root.lock().unwrap();
         if let Some(ref path) = *guard {
@@ -36,6 +42,14 @@ impl AppState {
                 .unwrap_or_else(|_| PathBuf::from("."))
                 .join("workspace")
         }
+    }
+
+    fn initialize_default_workspace(app_data_dir: PathBuf) -> CoreResult<Self> {
+        let workspace_root = app_data_dir.join("workspace");
+        std::fs::create_dir_all(&workspace_root).map_err(|error| {
+            reqforge_core::Error::other(format!("initialize workspace: {error}"))
+        })?;
+        Ok(Self::with_workspace_root(workspace_root))
     }
 
     pub fn storage(&self) -> CoreResult<CollectionStorage> {
@@ -593,11 +607,18 @@ async fn keychain_list(workspace_root: String) -> CoreResult<Vec<crate::keychain
 
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let app_data_dir = app.path().app_data_dir()?;
+            let state = AppState::initialize_default_workspace(app_data_dir)?;
+            let storage = state.storage()?;
+            tauri::async_runtime::block_on(reqforge_core::samples::seed_into(&storage))?;
+            app.manage(state);
+            Ok(())
+        })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             init_workspace,
             bootstrap_workspace,
@@ -756,16 +777,40 @@ mod tests {
         assert_eq!(args.request.settings.verify_ssl, true);
     }
 
+    fn test_workspace_path(label: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("reqforge-{label}-{unique}"))
+    }
+
     #[test]
-    fn test_app_state_default_workspace_fallback() {
-        let state = AppState::new();
-        let root = state.get_workspace_root();
-        assert!(root.ends_with("workspace"));
+    fn test_default_workspace_uses_stable_app_data_root() {
+        let app_data_dir = test_workspace_path("app-data");
+        let state = AppState::initialize_default_workspace(app_data_dir.clone()).unwrap();
+        let expected = app_data_dir.join("workspace");
 
-        let storage = state.storage();
-        assert!(storage.is_ok());
+        assert_eq!(state.get_workspace_root(), expected);
+        assert!(expected.is_dir());
+        assert!(state.storage().is_ok());
+        assert!(state.env_storage().is_ok());
+        std::fs::remove_dir_all(app_data_dir).unwrap();
+    }
 
-        let env_storage = state.env_storage();
-        assert!(env_storage.is_ok());
+    #[tokio::test]
+    async fn test_workspace_seeding_preserves_existing_collection() {
+        let app_data_dir = test_workspace_path("seed");
+        let state = AppState::initialize_default_workspace(app_data_dir.clone()).unwrap();
+        let storage = state.storage().unwrap();
+        let mut existing = Collection::new("Keep my collection");
+        existing.id = "existing-id".to_string();
+        storage.save(&existing).await.unwrap();
+
+        reqforge_core::samples::seed_into(&storage).await.unwrap();
+
+        let loaded = storage.load("existing-id").await.unwrap();
+        assert_eq!(loaded.name, "Keep my collection");
+        std::fs::remove_dir_all(app_data_dir).unwrap();
     }
 }
