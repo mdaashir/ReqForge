@@ -2,6 +2,8 @@ import { useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useRequestStore } from '../stores/requestStore'
 import { useEnvironmentStore } from '../stores/environmentStore'
+import { useSettingsStore } from '../stores/settingsStore'
+import { resolveRequestSettings } from '../lib/requestSettings'
 import type { ApiResponse, Request } from '../types'
 
 interface SendResult {
@@ -61,13 +63,15 @@ export function useRequest() {
         }
       }
 
+      const requestSettings = useSettingsStore.getState()
+      const resolvedSettings = resolveRequestSettings(request, requestSettings)
       const resolvedUrl = resolveTemplate(request.url, envVars)
-      const resolvedHeaders = request.headers.map((h) => ({
+      const resolvedHeaders = request.headers.map(h => ({
         ...h,
         key: resolveTemplate(h.key, envVars),
         value: resolveTemplate(h.value, envVars),
       }))
-      const resolvedParams = request.params.map((p) => ({
+      const resolvedParams = request.params.map(p => ({
         ...p,
         key: resolveTemplate(p.key, envVars),
         value: resolveTemplate(p.value, envVars),
@@ -83,11 +87,7 @@ export function useRequest() {
         headers: resolvedHeaders,
         params: resolvedParams,
         body: resolvedBody,
-        settings: {
-          timeout_ms: request.timeout,
-          follow_redirects: request.followRedirects ?? true,
-          verify_ssl: request.verifySSL ?? true,
-        },
+        settings: resolvedSettings,
       }
       const result = await invoke<ApiResponse>('send_request', { request: payloadRequest })
       setResponse(result)

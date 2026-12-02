@@ -81,8 +81,6 @@ function App() {
             headers: [],
             params: [],
             body: { mode: 'none' as const, content: '' },
-            followRedirects: true,
-            verifySSL: true,
           },
         },
         {
@@ -97,8 +95,6 @@ function App() {
             headers: [],
             params: [],
             body: { mode: 'none' as const, content: '' },
-            followRedirects: true,
-            verifySSL: true,
           },
         },
       ],
