@@ -1,12 +1,19 @@
 import { create } from 'zustand'
-import type { ApiResponse, Request } from '../types'
+import type { ApiResponse, AuthConfig, KeyValue, Request } from '../types'
 
 /// Maximum number of past states to keep in the undo history.
 /// Older states are dropped when this is exceeded.
 const MAX_HISTORY = 50;
 
+export interface CollectionRequestDefaults {
+  auth?: AuthConfig
+  headers: KeyValue[]
+  variables: KeyValue[]
+}
+
 interface RequestState {
   request: Request
+  collectionDefaults: CollectionRequestDefaults | null
   response: ApiResponse | null
   loading: boolean
   error: string | null
@@ -16,6 +23,8 @@ interface RequestState {
   future: Request[]
 
   setRequest: (request: Request) => void
+  setCollectionRequest: (request: Request, defaults: CollectionRequestDefaults) => void
+  setCollectionDefaults: (defaults: CollectionRequestDefaults | null) => void
   updateRequest: (updates: Partial<Request>) => void
   setResponse: (response: ApiResponse | null) => void
   setLoading: (loading: boolean) => void
@@ -58,6 +67,7 @@ export const useRequestStore = create<RequestState>((set, get) => {
 
   return {
     request: createDefaultRequest(),
+    collectionDefaults: null,
     response: null,
     loading: false,
     error: null,
@@ -66,8 +76,15 @@ export const useRequestStore = create<RequestState>((set, get) => {
 
     setRequest: (request) => {
       pushHistory()
-      set({ request })
+      set({ request, collectionDefaults: null })
     },
+
+    setCollectionRequest: (request, collectionDefaults) => {
+      pushHistory()
+      set({ request, collectionDefaults })
+    },
+
+    setCollectionDefaults: (collectionDefaults) => set({ collectionDefaults }),
 
     updateRequest: (updates) => {
       pushHistory()
@@ -84,6 +101,7 @@ export const useRequestStore = create<RequestState>((set, get) => {
       pushHistory()
       set({
         request: createDefaultRequest(),
+        collectionDefaults: null,
         response: null,
         loading: false,
         error: null,
@@ -96,7 +114,7 @@ export const useRequestStore = create<RequestState>((set, get) => {
       const previous = state.past[state.past.length - 1]!
       const past = state.past.slice(0, -1)
       const future = [...state.future, state.request]
-      set({ request: previous, past, future })
+      set({ request: previous, collectionDefaults: null, past, future })
     },
 
     redo: () => {
@@ -105,7 +123,7 @@ export const useRequestStore = create<RequestState>((set, get) => {
       const next = state.future[state.future.length - 1]!
       const future = state.future.slice(0, -1)
       const past = [...state.past, state.request]
-      set({ request: next, past, future })
+      set({ request: next, collectionDefaults: null, past, future })
     },
 
     canUndo: () => get().past.length > 0,

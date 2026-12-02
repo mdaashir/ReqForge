@@ -1,9 +1,10 @@
 import { useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { useRequestStore } from '../stores/requestStore'
+import { useRequestStore, type CollectionRequestDefaults } from '../stores/requestStore'
 import { useEnvironmentStore } from '../stores/environmentStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { resolveRequestSettings } from '../lib/requestSettings'
+import { mergeCollectionHeaders, resolveCollectionDefaults, resolveRequestAuth } from '../lib/collectionDefaults'
 import type { ApiResponse, Request } from '../types'
 
 interface SendResult {
@@ -32,6 +33,8 @@ export function useRequest() {
     loading,
     error,
     setRequest,
+    setCollectionRequest,
+    setCollectionDefaults,
     setResponse,
     setLoading,
     setError,
@@ -53,41 +56,46 @@ export function useRequest() {
     setError(null)
 
     try {
+      const requestState = useRequestStore.getState()
+      const collectionDefaults = requestState.collectionDefaults
       const activeEnv = useEnvironmentStore.getState().getActiveEnvironment()
-      const envVars: Record<string, string> = {}
-      if (activeEnv?.variables) {
-        for (const v of activeEnv.variables) {
-          if (v.enabled) {
-            envVars[v.key] = v.value
-          }
-        }
+      const environmentVariables: Record<string, string> = {}
+      for (const variable of activeEnv?.variables ?? []) {
+        if (variable.enabled) environmentVariables[variable.key] = variable.value
       }
+      const defaults = resolveCollectionDefaults(
+        collectionDefaults,
+        request.auth,
+        environmentVariables
+      )
 
       const requestSettings = useSettingsStore.getState()
-      const resolvedSettings = resolveRequestSettings(request, requestSettings)
-      const resolvedUrl = resolveTemplate(request.url, envVars)
-      const resolvedHeaders = request.headers.map(h => ({
+      const requestHeaders = mergeCollectionHeaders(defaults.headers, request.headers)
+      const resolvedUrl = resolveTemplate(request.url, defaults.variables)
+      const resolvedHeaders = requestHeaders.map(h => ({
         ...h,
-        key: resolveTemplate(h.key, envVars),
-        value: resolveTemplate(h.value, envVars),
+        key: resolveTemplate(h.key, defaults.variables),
+        value: resolveTemplate(h.value, defaults.variables),
       }))
       const resolvedParams = request.params.map(p => ({
         ...p,
-        key: resolveTemplate(p.key, envVars),
-        value: resolveTemplate(p.value, envVars),
+        key: resolveTemplate(p.key, defaults.variables),
+        value: resolveTemplate(p.value, defaults.variables),
       }))
       const resolvedBody = {
         ...request.body,
-        content: resolveTemplate(request.body.content, envVars),
+        content: resolveTemplate(request.body.content, defaults.variables),
       }
 
+      const resolvedAuth = resolveRequestAuth(request, defaults)
       const payloadRequest = {
         ...request,
         url: resolvedUrl,
         headers: resolvedHeaders,
         params: resolvedParams,
         body: resolvedBody,
-        settings: resolvedSettings,
+        auth: resolvedAuth,
+        settings: resolveRequestSettings(request, requestSettings),
       }
       const result = await invoke<ApiResponse>('send_request', { request: payloadRequest })
       setResponse(result)
@@ -129,6 +137,17 @@ export function useRequest() {
     [request, setRequest]
   )
 
+  const selectCollectionRequest = useCallback(
+    (nextRequest: Request, defaults: CollectionRequestDefaults) => {
+      setCollectionRequest(nextRequest, defaults)
+    },
+    [setCollectionRequest]
+  )
+
+  const clearCollectionContext = useCallback(() => {
+    setCollectionDefaults(null)
+  }, [setCollectionDefaults])
+
   return {
     request,
     response,
@@ -136,6 +155,8 @@ export function useRequest() {
     error,
     sendRequest,
     updateRequest,
+    selectCollectionRequest,
+    clearCollectionContext,
     reset,
     setRequest,
     undo,

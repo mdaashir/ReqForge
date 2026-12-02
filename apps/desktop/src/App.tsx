@@ -43,6 +43,9 @@ function App() {
     error,
     sendRequest,
     updateRequest,
+    selectCollectionRequest,
+    clearCollectionContext,
+    setRequest,
     undo,
     redo,
   } = useRequest()
@@ -248,13 +251,10 @@ function App() {
                 if (found) {
                   setSelectedCollectionRequest({ collectionId, requestId })
                   setSaveRequestError(null)
-                  updateRequest({
-                    ...found.request,
-                    method: found.request.method || 'GET',
-                    url: found.request.url || '',
-                    headers: found.request.headers || [],
-                    params: found.request.params || [],
-                    body: found.request.body || { mode: 'none', content: '' },
+                  selectCollectionRequest(found.request, {
+                    auth: collection?.auth,
+                    headers: collection?.headers ?? [],
+                    variables: collection?.variables ?? [],
                   })
                 }
               }}
@@ -275,7 +275,26 @@ function App() {
         )}
 
         <main className="app-main">
-          <div className="flex items-center justify-end mb-2">
+          <div className="flex items-center justify-end mb-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                clearCollectionContext()
+                setRequest({
+                  id: crypto.randomUUID(),
+                  name: 'Untitled Request',
+                  method: 'GET',
+                  url: '',
+                  headers: [],
+                  params: [],
+                  body: { mode: 'none', content: '' },
+                })
+              }}
+              className="text-xs px-2 py-1 rounded text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
+              data-testid="new-request"
+            >
+              New Request
+            </button>
             <button
               onClick={() => setGrpcMode(!grpcMode)}
               className="text-xs px-2 py-1 rounded text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
