@@ -4,7 +4,9 @@ use crate::output;
 use crate::OutputFormat;
 use anyhow::{anyhow, Context, Result};
 use colored::Colorize;
-use reqforge_core::collection::{Collection, CollectionItem, CollectionStorage};
+use reqforge_core::collection::{
+    apply_request_defaults, Collection, CollectionItem, CollectionStorage,
+};
 use reqforge_core::environment::{EnvironmentStorage, VariableResolver};
 use reqforge_core::request::{
     HttpMethod, Request as CoreRequest, RequestExecutor, Response as CoreResponse,
@@ -163,6 +165,7 @@ pub async fn run_collection(
         let method = req.method.to_string();
         let start = Instant::now();
 
+        let req = apply_request_defaults(collection, &req);
         match execute_one(&executor, req, &resolver).await {
             Ok(response) => {
                 let duration_ms = start.elapsed().as_millis() as u64;
@@ -352,6 +355,38 @@ mod tests {
             serde_json::Value::String("connection refused".into())
         );
         assert_eq!(json["results"][2]["status"], 0);
+    }
+
+    #[test]
+    fn test_run_request_uses_shared_collection_defaults() {
+        let mut collection = Collection::new("API");
+        collection.auth = Some(reqforge_core::request::Auth {
+            auth_type: reqforge_core::request::AuthType::Bearer,
+            config: HashMap::from([("token".to_string(), "collection-token".to_string())]),
+        });
+        collection.headers.push(reqforge_core::request::KeyValue {
+            key: "X-Collection".to_string(),
+            value: "default".to_string(),
+            enabled: true,
+            description: None,
+        });
+        let mut request = CoreRequest::new(HttpMethod::Get, "http://127.0.0.1/");
+        request.headers.push(reqforge_core::request::KeyValue {
+            key: "x-collection".to_string(),
+            value: "override".to_string(),
+            enabled: true,
+            description: None,
+        });
+
+        let effective = apply_request_defaults(&collection, &request);
+
+        assert_eq!(
+            effective.auth.unwrap().auth_type,
+            reqforge_core::request::AuthType::Bearer
+        );
+        assert_eq!(effective.headers.len(), 1);
+        assert_eq!(effective.headers[0].value, "override");
+        assert!(request.auth.is_none());
     }
 
     #[test]

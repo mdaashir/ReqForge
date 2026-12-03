@@ -3,6 +3,7 @@
 //! Walks a collection tree, gathers leaf requests, resolves collection-level
 //! variables/auth/headers, and executes them via the `RequestExecutor`.
 
+use crate::collection::apply_request_defaults;
 use crate::collection::model::{Collection, CollectionItem};
 use crate::environment::VariableResolver;
 use crate::error::Result;
@@ -103,23 +104,6 @@ impl CollectionRunner {
         ))
     }
 
-    fn apply_collection_defaults(collection: &Collection, request: &Request) -> Request {
-        let mut request = request.clone();
-        request.auth = request.auth.or_else(|| collection.auth.clone());
-
-        for header in collection.headers.iter().filter(|header| header.enabled) {
-            let is_overridden = request
-                .headers
-                .iter()
-                .any(|request_header| request_header.key.eq_ignore_ascii_case(&header.key));
-            if !is_overridden {
-                request.headers.push(header.clone());
-            }
-        }
-
-        request
-    }
-
     async fn run_single(
         &self,
         collection: &Collection,
@@ -145,7 +129,7 @@ impl CollectionRunner {
             }
         }
 
-        let effective_request = Self::apply_collection_defaults(collection, req);
+        let effective_request = apply_request_defaults(collection, req);
         let result = self
             .executor
             .execute_with_resolver(effective_request, &resolver)
@@ -335,7 +319,7 @@ mod tests {
         else {
             panic!("Expected nested request");
         };
-        let effective = CollectionRunner::apply_collection_defaults(&collection, nested_request);
+        let effective = super::apply_request_defaults(&collection, nested_request);
 
         assert_eq!(effective.auth.unwrap().auth_type, AuthType::Basic);
         assert_eq!(effective.headers.len(), 2);
