@@ -263,10 +263,14 @@ impl From<IpcResponse> for CoreResponse {
 }
 
 /// Send an HTTP request through the core engine and map its response to the UI IPC contract.
-#[command]
-async fn send_request(request: CoreRequest) -> CoreResult<IpcResponse> {
+async fn send_request_inner(request: CoreRequest) -> CoreResult<IpcResponse> {
     let handler = HttpHandler::new();
     handler.send(request).await.map(Into::into)
+}
+
+#[command]
+async fn send_request(request: CoreRequest) -> CoreResult<IpcResponse> {
+    send_request_inner(request).await
 }
 
 /// Test assertion payload from the frontend (matches `AssertionConfig`)
@@ -669,6 +673,95 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_send_request_ipc_round_trip_with_loopback_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            let mut chunk = [0_u8; 512];
+            loop {
+                let count = socket.read(&mut chunk).await.unwrap();
+                if count == 0 {
+                    break;
+                }
+                received.extend_from_slice(&chunk[..count]);
+                if received.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&received);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    let header_end = received
+                        .windows(4)
+                        .position(|window| window == b"\r\n\r\n")
+                        .unwrap()
+                        + 4;
+                    if received.len() >= header_end + content_length {
+                        break;
+                    }
+                }
+            }
+
+            let response_body = r#"{"ok":true}"#;
+            let response = format!(
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            received
+        });
+
+        let mut request = CoreRequest::new(
+            reqforge_core::HttpMethod::Post,
+            format!("http://{address}/native-send?from=ipc"),
+        );
+        request.headers.push(reqforge_core::request::KeyValue {
+            key: "x-contract".to_string(),
+            value: "loopback".to_string(),
+            enabled: true,
+            description: None,
+        });
+        request.params.push(reqforge_core::request::KeyValue {
+            key: "page".to_string(),
+            value: "3".to_string(),
+            enabled: true,
+            description: None,
+        });
+        request.body.content_type = Some("application/json".to_string());
+        request.body.content = r#"{"request":true}"#.to_string();
+        request.settings.timeout_ms = Some(2_000);
+
+        let response = send_request_inner(request).await.unwrap();
+        let received = server.await.unwrap();
+        let request_text = String::from_utf8_lossy(&received);
+        let request_line = request_text.lines().next().unwrap();
+
+        assert_eq!(request_line, "POST /native-send?from=ipc&page=3 HTTP/1.1");
+        assert!(request_text
+            .to_ascii_lowercase()
+            .contains("x-contract: loopback"));
+        assert!(request_text
+            .to_ascii_lowercase()
+            .contains("content-type: application/json"));
+        assert!(request_text.contains(r#"{"request":true}"#));
+        assert_eq!(response.status, 201);
+        assert_eq!(response.status_text, "Created");
+        assert_eq!(response.body, r#"{"ok":true}"#);
+        assert_eq!(response.content_type.as_deref(), Some("application/json"));
+        assert!(response.is_text);
+    }
 
     #[test]
     fn test_ipc_response_matches_ui_camelcase_contract() {
