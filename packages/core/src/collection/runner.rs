@@ -103,6 +103,23 @@ impl CollectionRunner {
         ))
     }
 
+    fn apply_collection_defaults(collection: &Collection, request: &Request) -> Request {
+        let mut request = request.clone();
+        request.auth = request.auth.or_else(|| collection.auth.clone());
+
+        for header in collection.headers.iter().filter(|header| header.enabled) {
+            let is_overridden = request
+                .headers
+                .iter()
+                .any(|request_header| request_header.key.eq_ignore_ascii_case(&header.key));
+            if !is_overridden {
+                request.headers.push(header.clone());
+            }
+        }
+
+        request
+    }
+
     async fn run_single(
         &self,
         collection: &Collection,
@@ -128,9 +145,10 @@ impl CollectionRunner {
             }
         }
 
+        let effective_request = Self::apply_collection_defaults(collection, req);
         let result = self
             .executor
-            .execute_with_resolver(req.clone(), &resolver)
+            .execute_with_resolver(effective_request, &resolver)
             .await;
 
         match result {
@@ -241,7 +259,16 @@ impl CollectionRunSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request::HttpMethod;
+    use crate::request::{Auth, AuthType, HttpMethod, KeyValue};
+
+    fn key_value(key: &str, value: &str, enabled: bool) -> KeyValue {
+        KeyValue {
+            key: key.to_string(),
+            value: value.to_string(),
+            enabled,
+            description: None,
+        }
+    }
 
     fn sample_collection() -> Collection {
         let mut col = Collection::new("Test Collection");
@@ -262,6 +289,66 @@ mod tests {
             auth: None,
         });
         col
+    }
+
+    #[test]
+    fn test_collection_defaults_apply_to_nested_request_with_request_overrides() {
+        let mut collection = Collection::new("Defaults");
+        collection.auth = Some(Auth {
+            auth_type: AuthType::Bearer,
+            config: HashMap::from([("token".to_string(), "collection-token".to_string())]),
+        });
+        collection.headers = vec![
+            key_value("X-Collection", "collection-header", true),
+            key_value("X-Shared", "collection-shared", true),
+            key_value("X-Disabled", "ignored", false),
+        ];
+
+        let mut request = Request::new(HttpMethod::Get, "http://127.0.0.1/");
+        request.auth = Some(Auth {
+            auth_type: AuthType::Basic,
+            config: HashMap::from([
+                ("username".to_string(), "request-user".to_string()),
+                ("password".to_string(), "request-pass".to_string()),
+            ]),
+        });
+        request.headers = vec![key_value("x-collection", "request-header", true)];
+        collection.items.push(CollectionItem::Folder {
+            id: "folder-1".to_string(),
+            name: "Nested".to_string(),
+            description: None,
+            children: vec![CollectionItem::Request {
+                id: "request-1".to_string(),
+                name: "Nested request".to_string(),
+                request: request.clone(),
+            }],
+            auth: None,
+        });
+
+        let CollectionItem::Folder { children, .. } = &collection.items[0] else {
+            panic!("Expected nested folder");
+        };
+        let CollectionItem::Request {
+            request: nested_request,
+            ..
+        } = &children[0]
+        else {
+            panic!("Expected nested request");
+        };
+        let effective = CollectionRunner::apply_collection_defaults(&collection, nested_request);
+
+        assert_eq!(effective.auth.unwrap().auth_type, AuthType::Basic);
+        assert_eq!(effective.headers.len(), 2);
+        assert_eq!(effective.headers[0].key, "x-collection");
+        assert_eq!(effective.headers[1].key, "X-Shared");
+        assert!(effective
+            .headers
+            .iter()
+            .all(|header| header.key != "X-Disabled"));
+        assert!(nested_request
+            .headers
+            .iter()
+            .all(|header| header.key != "X-Collection"));
     }
 
     #[test]
