@@ -16,8 +16,22 @@ use std::time::Instant;
 ///
 /// Performs variable resolution and auth application before sending.
 pub struct RequestExecutor {
-    clients: Arc<Mutex<HashMap<(bool, u32), Client>>>,
+    clients: Arc<Mutex<HashMap<ClientPolicyKey, Client>>>,
     cookie_jar: Arc<Jar>,
+}
+
+type ClientPolicyKey = (bool, u32, bool);
+
+fn accepts_invalid_certs(verify_ssl: bool) -> bool {
+    !verify_ssl
+}
+
+fn redirect_policy(follow_redirects: bool, max_redirects: u32) -> Policy {
+    if follow_redirects {
+        Policy::limited(max_redirects as usize)
+    } else {
+        Policy::none()
+    }
 }
 
 impl RequestExecutor {
@@ -29,21 +43,23 @@ impl RequestExecutor {
         })
     }
 
-    fn client_for(&self, follow_redirects: bool, max_redirects: u32) -> Result<Client> {
-        let key = (follow_redirects, max_redirects);
+    fn client_for(
+        &self,
+        follow_redirects: bool,
+        max_redirects: u32,
+        verify_ssl: bool,
+    ) -> Result<Client> {
+        let key: ClientPolicyKey = (follow_redirects, max_redirects, verify_ssl);
         if let Some(client) = self.clients.lock().unwrap().get(&key).cloned() {
             return Ok(client);
         }
 
-        let redirect_policy = if follow_redirects {
-            Policy::limited(max_redirects as usize)
-        } else {
-            Policy::none()
-        };
+        let redirect_policy = redirect_policy(follow_redirects, max_redirects);
         let client = Client::builder()
             .cookie_provider(self.cookie_jar.clone())
             .user_agent("ReqForge/0.1.0")
             .redirect(redirect_policy)
+            .danger_accept_invalid_certs(accepts_invalid_certs(verify_ssl))
             .build()
             .map_err(|e| Error::connection(e.to_string()))?;
 
@@ -243,6 +259,7 @@ impl RequestExecutor {
         let client = self.client_for(
             request.settings.follow_redirects,
             request.settings.max_redirects,
+            request.settings.verify_ssl,
         )?;
         let mut req_builder = client.request(Self::to_reqwest_method(request.method), &request.url);
 
@@ -410,10 +427,14 @@ impl Default for RequestExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcgen::generate_simple_self_signed;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use tokio_rustls::rustls::ServerConfig;
+    use tokio_rustls::TlsAcceptor;
 
     async fn respond(mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
         let mut request = Vec::new();
@@ -474,11 +495,84 @@ mod tests {
         (format!("http://{address}"), shutdown_tx, server)
     }
 
+    async fn tls_server() -> (String, oneshot::Sender<()>, JoinHandle<()>) {
+        let certified_key = generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let certificate = CertificateDer::from(certified_key.cert.der().to_vec());
+        let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            certified_key.key_pair.serialize_der(),
+        ));
+        let config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], private_key)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            tokio::select! {
+                _ = &mut shutdown_rx => {},
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted.unwrap();
+                    if let Ok(mut stream) = acceptor.accept(stream).await {
+                        let mut request = [0_u8; 1024];
+                        let _ = stream.read(&mut request).await;
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK",
+                        ).await;
+                        let _ = stream.shutdown().await;
+                    }
+                }
+            }
+        });
+        (
+            format!("https://localhost:{}", address.port()),
+            shutdown_tx,
+            server,
+        )
+    }
+
     fn test_request(url: String, follow_redirects: bool, max_redirects: u32) -> Request {
         let mut request = Request::new(HttpMethod::Get, url);
         request.settings.follow_redirects = follow_redirects;
         request.settings.max_redirects = max_redirects;
         request
+    }
+
+    #[test]
+    fn ssl_verification_is_part_of_the_client_policy_key() {
+        let verified = (true, 10, true);
+        let unverified = (true, 10, false);
+        assert_ne!(verified, unverified);
+        let verified_key: ClientPolicyKey = verified;
+        let unverified_key: ClientPolicyKey = unverified;
+        assert_ne!(verified_key, unverified_key);
+        assert!(!accepts_invalid_certs(true));
+        assert!(accepts_invalid_certs(false));
+    }
+
+    #[tokio::test]
+    async fn verify_ssl_controls_self_signed_loopback_certificate_validation() {
+        let executor = RequestExecutor::new().unwrap();
+
+        let (verified_url, verified_shutdown, verified_server) = tls_server().await;
+        let mut verified_request = test_request(verified_url, true, 10);
+        verified_request.settings.verify_ssl = true;
+        let verified_result = executor.execute(verified_request).await;
+        let _ = verified_shutdown.send(());
+        verified_server.await.unwrap();
+        let error = verified_result.unwrap_err();
+        assert!(error.to_string().to_lowercase().contains("certificate"));
+
+        let (unverified_url, unverified_shutdown, unverified_server) = tls_server().await;
+        let mut unverified_request = test_request(unverified_url, true, 10);
+        unverified_request.settings.verify_ssl = false;
+        let unverified_result = executor.execute(unverified_request).await;
+        let _ = unverified_shutdown.send(());
+        unverified_server.await.unwrap();
+        let response = unverified_result.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(String::from_utf8(response.body.content).unwrap(), "OK");
     }
 
     #[tokio::test]
