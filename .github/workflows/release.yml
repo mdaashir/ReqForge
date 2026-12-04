@@ -203,14 +203,25 @@ jobs:
           echo "=== src-tauri target ==="
           find apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle -type f 2>/dev/null || echo "No src-tauri bundle dir"
 
+      - name: Package desktop bundles
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          bundle_dir="target/${{ matrix.target }}/release/bundle"
+          if [ ! -d "$bundle_dir" ]; then
+            bundle_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          fi
+          test -d "$bundle_dir" || { echo "Missing bundle directory for ${{ matrix.target }}" >&2; exit 1; }
+          test -n "$(find "$bundle_dir" -type f -print -quit)" || { echo "Empty bundle directory for ${{ matrix.target }}" >&2; exit 1; }
+          mkdir -p release-staging
+          tar -czf "release-staging/desktop-${{ matrix.target }}.tar.gz" -C "$bundle_dir" .
+
       - name: Upload desktop artifacts
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.target }}
-          path: |
-            target/${{ matrix.target }}/release/bundle/**/*
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/**/*
+          path: release-staging/desktop-${{ matrix.target }}.tar.gz
           if-no-files-found: error
           retention-days: 5
 
@@ -365,7 +376,9 @@ jobs:
           for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-msvc; do
             find "artifacts/cli-$target" -type f -print -quit | grep -q . || { echo "Missing CLI artifact for $target" >&2; exit 1; }
           done
-          find artifacts/desktop-* -type f -print -quit | grep -q . || { echo "Missing desktop bundle artifacts" >&2; exit 1; }
+          for target in x86_64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin x86_64-unknown-linux-gnu; do
+            test -s "artifacts/desktop-$target/desktop-$target.tar.gz" || { echo "Missing desktop bundle archive for $target" >&2; exit 1; }
+          done
           find artifacts/wasm-plugin -type f -print -quit | grep -q . || { echo "Missing WASM plugin artifact" >&2; exit 1; }
 
       - name: Create / update release
@@ -376,8 +389,8 @@ jobs:
             This release is staged as a draft for verification. Do not publish until all platform assets and updater signatures have been checked.
           generate_release_notes: true
           files: |
-            artifacts/cli-*/**
-            artifacts/desktop-*/**
-            artifacts/wasm-*/**
+            artifacts/cli-*/*
+            artifacts/desktop-*/*.tar.gz
+            artifacts/wasm-*/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
