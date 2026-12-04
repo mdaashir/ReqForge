@@ -23,23 +23,14 @@ const base = import.meta.env.BASE_URL
     <article class="doc-content">
       <h1>Welcome to ReqForge</h1>
       <p>
-        ReqForge is an open-source, cross-platform API development platform.
-        It ships as a native desktop app (Windows, macOS, Linux) and a command-line
-        tool. Everything works offline — no account required.
+        ReqForge is an open-source API development platform with a native desktop app and a command-line
+        tool. The current GitHub release is a draft without downloadable assets, so prebuilt installers
+        are not yet available. Everything works locally without an account.
       </p>
 
-      <h2>Quick Install</h2>
-      <pre># macOS (Homebrew)
-brew install reqforge/tap/reqforge
-
-# Windows (winget)
-winget install reqforge
-
-# Linux (deb)
-curl -sSL https://get.reqforge.io | sh
-
-# Or download binaries from GitHub Releases:
-# https://github.com/reqforge/reqforge/releases</pre>
+      <h2>Build from source</h2>
+      <p>Follow the <a href={`${base}docs/getting-started`}>installation and quickstart guide</a> to install prerequisites and build the desktop app or CLI from this repository.</p>
+      <p>Check the <a href="https://github.com/mdaashir/ReqForge/releases">GitHub Releases page</a> for downloadable packages when a release with assets is published.</p>
 
       <h2>Your First Request</h2>
       <pre>1. Open ReqForge
