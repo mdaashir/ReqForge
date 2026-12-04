@@ -10,9 +10,10 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish a draft release?"
+        description: "Publish Docker images, deploy Pages, and publish the crate?"
         required: false
-        default: "false"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -25,6 +26,27 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  release-version:
+    name: Validate release version
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify tag matches package versions
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          test "$(sed -n 's/^version = "\([^"]*\)"/\1/p' packages/core/Cargo.toml | head -1)" = "$version"
+          test "$(sed -n 's/^version = "\([^"]*\)"/\1/p' apps/cli/Cargo.toml | head -1)" = "$version"
+          test "$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").version')" = "$version"
+          test "$(node -p 'require("./package.json").version')" = "$version"
+          test "$(sed -n 's/^version = "\([^\"]*\)"/\1/p' apps/desktop/src-tauri/Cargo.toml | head -1)" = "$version"
+          for file in apps/desktop/package.json packages/ui/package.json e2e/package.json; do
+            test "$(node -p "require('./$file').version")" = "$version"
+          done
+          test "$(grep -m1 '^version = ' plugins/header-juggler/Cargo.toml | cut -d '\"' -f2)" = "$version"
+
   # ─── 1. CLI ────────────────────────────────────────────────────────
   cli:
     name: CLI (${{ matrix.target }})
@@ -99,6 +121,7 @@ jobs:
           Compress-Archive -Path "staging/*" -DestinationPath "target/${{ matrix.target }}.zip" -Force
 
       - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: cli-${{ matrix.target }}
           path: target/${{ matrix.target }}.${{ matrix.archive }}
@@ -151,9 +174,25 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      - name: Require updater signing configuration
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "Missing TAURI_SIGNING_PRIVATE_KEY Actions secret" >&2; exit 1; }
+          test -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" || { echo "Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD Actions secret" >&2; exit 1; }
+          UPDATER_PUBLIC_KEY="$(node -p 'require("./apps/desktop/src-tauri/tauri.conf.json").plugins.updater.pubkey')"
+          test -n "$UPDATER_PUBLIC_KEY" || { echo "Missing updater public key in tauri.conf.json" >&2; exit 1; }
+          test "$UPDATER_PUBLIC_KEY" != "REPLACE_WITH_PUBLIC_KEY_FROM_TAURI_KEYGEN" || { echo "Replace the updater public-key placeholder before tagging a release" >&2; exit 1; }
+
       - name: Build Tauri app
         run: pnpm tauri build ${{ matrix.args }}
         working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       # Tauri uses workspace root target/ — bundles are at target/<triple>/release/bundle/
       - name: List bundle output
@@ -165,13 +204,14 @@ jobs:
           find apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle -type f 2>/dev/null || echo "No src-tauri bundle dir"
 
       - name: Upload desktop artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.target }}
           path: |
             target/${{ matrix.target }}/release/bundle/**/*
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/**/*
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 5
 
   # ─── 3. WASM Plugin ────────────────────────────────────────────────
@@ -197,6 +237,7 @@ jobs:
           tar -czf target/header-juggler-wasm.tar.gz -C staging .
 
       - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: wasm-plugin
           path: target/header-juggler-wasm.tar.gz
@@ -217,6 +258,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -232,13 +274,14 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
+            type=raw,value=validation,enable=${{ !startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish != true) }}
 
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
-          push: true
+          push: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.publish == true }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -272,7 +315,7 @@ jobs:
   deploy-website:
     name: Deploy website
     needs: website
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true
     runs-on: ubuntu-latest
     steps:
       - name: Deploy to GitHub Pages
@@ -283,22 +326,27 @@ jobs:
   publish-crate:
     name: Publish core to crates.io
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.publish == true
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Require crates.io token
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: test -n "$CARGO_REGISTRY_TOKEN" || { echo "Missing CARGO_REGISTRY_TOKEN Actions secret" >&2; exit 1; }
 
       - name: Publish reqforge-core
         working-directory: packages/core
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --allow-dirty || echo "Already published or missing token — skipping"
+        run: cargo publish --locked --allow-dirty
 
   # ─── 7. GitHub Release ─────────────────────────────────────────────
   release:
     name: Publish release
-    needs: [cli, desktop, wasm-plugin, docker, website]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+    needs: [release-version, cli, desktop, wasm-plugin, docker, website]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release-version.result == 'success' && needs.cli.result == 'success' && needs.desktop.result == 'success' && needs.wasm-plugin.result == 'success' && needs.docker.result == 'success' && needs.website.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -309,13 +357,23 @@ jobs:
           path: artifacts
           pattern: cli-*,desktop-*,wasm-*
 
-      - name: List artifacts
-        run: find artifacts -type f | head -50
+      - name: Validate staged release artifacts
+        shell: bash
+        run: |
+          find artifacts -type f -print
+          test -n "$(find artifacts -type f -print -quit)" || { echo "No release artifacts were downloaded" >&2; exit 1; }
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-msvc; do
+            find "artifacts/cli-$target" -type f -print -quit | grep -q . || { echo "Missing CLI artifact for $target" >&2; exit 1; }
+          done
+          find artifacts/desktop-* -type f -print -quit | grep -q . || { echo "Missing desktop bundle artifacts" >&2; exit 1; }
+          find artifacts/wasm-plugin -type f -print -quit | grep -q . || { echo "Missing WASM plugin artifact" >&2; exit 1; }
 
       - name: Create / update release
         uses: softprops/action-gh-release@v3
         with:
           draft: true
+          body: |
+            This release is staged as a draft for verification. Do not publish until all platform assets and updater signatures have been checked.
           generate_release_notes: true
           files: |
             artifacts/cli-*/**

@@ -1,7 +1,13 @@
 # Auto-update + code signing
 
 ReqForge uses Tauri's built-in updater, which verifies signatures against a
-public key baked into `tauri.conf.json`.
+public key baked into `tauri.conf.json`. The updater is not release-ready while
+that configuration contains a placeholder key or the repository lacks the
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Actions
+secrets. Tagged release builds check for both secrets and a non-placeholder
+public key before building. No private key is stored in this repository. See the repository-root
+[`RELEASE_READINESS.md`](../../../RELEASE_READINESS.md) for release gates and
+verification steps.
 
 ## One-time key generation
 
@@ -33,14 +39,14 @@ Then:
 
 For macOS releases, add these secrets and uncomment the notarisation step:
 
-| Secret | Purpose |
-|--------|---------|
-| `APPLE_CERTIFICATE` | Base64-encoded `.p12` Developer ID Application cert |
-| `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12` |
-| `APPLE_SIGNING_IDENTITY` | "Developer ID Application: Your Name (TEAMID)" |
-| `APPLE_ID` | Apple ID email |
-| `APPLE_PASSWORD` | App-specific password |
-| `APPLE_TEAM_ID` | Apple Developer Team ID |
+| Secret                       | Purpose                                             |
+| ---------------------------- | --------------------------------------------------- |
+| `APPLE_CERTIFICATE`          | Base64-encoded `.p12` Developer ID Application cert |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12`                             |
+| `APPLE_SIGNING_IDENTITY`     | "Developer ID Application: Your Name (TEAMID)"      |
+| `APPLE_ID`                   | Apple ID email                                      |
+| `APPLE_PASSWORD`             | App-specific password                               |
+| `APPLE_TEAM_ID`              | Apple Developer Team ID                             |
 
 ## Windows code signing
 
