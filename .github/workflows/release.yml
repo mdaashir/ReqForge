@@ -355,7 +355,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: artifacts
-          pattern: cli-*,desktop-*,wasm-*
+          pattern: "*"
 
       - name: Validate staged release artifacts
         shell: bash
