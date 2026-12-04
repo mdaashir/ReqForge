@@ -48,6 +48,65 @@ pub fn calculate_summary(results: Vec<RunResult>) -> RunSummary {
     }
 }
 
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn run_error_diagnostic(name: &str, error: &str, format: OutputFormat) -> Option<String> {
+    (format == OutputFormat::Human).then(|| format!("{name}: {error}"))
+}
+
+pub fn generate_json_report(summary: &RunSummary) -> serde_json::Value {
+    serde_json::json!({
+        "results": summary.results,
+        "summary": { "passed": summary.passed, "total": summary.total }
+    })
+}
+
+pub fn generate_junit_report(collection_name: &str, summary: &RunSummary) -> String {
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    let failures = summary.total - summary.passed;
+    xml.push_str(&format!(
+        "<testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"0\">\n",
+        escape_xml(collection_name),
+        summary.total,
+        failures
+    ));
+    for result in &summary.results {
+        let class = result.request_name.replace(' ', "_");
+        let time_secs = result.duration_ms as f64 / 1000.0;
+        if result.success {
+            xml.push_str(&format!(
+                "  <testcase name=\"{}\" classname=\"{}\" time=\"{:.3}\" />\n",
+                escape_xml(&result.request_name),
+                escape_xml(&class),
+                time_secs
+            ));
+        } else {
+            xml.push_str(&format!(
+                "  <testcase name=\"{}\" classname=\"{}\" time=\"{:.3}\">\n",
+                escape_xml(&result.request_name),
+                escape_xml(&class),
+                time_secs
+            ));
+            xml.push_str(&format!(
+                "    <failure message=\"{}\">Status: {}</failure>\n",
+                escape_xml(result.error.as_deref().unwrap_or("Request failed")),
+                result.status
+            ));
+            xml.push_str("  </testcase>\n");
+        }
+    }
+    xml.push_str("</testsuite>\n");
+    xml
+}
+
 pub fn build_resolver(
     workspace_path: &Path,
     collection: &Collection,
@@ -204,7 +263,9 @@ pub async fn run_collection(
             }
             Err(err) => {
                 let duration_ms = start.elapsed().as_millis() as u64;
-                output::print_error(&format!("{}: {}", name, err), format);
+                if let Some(diagnostic) = run_error_diagnostic(&name, &err.to_string(), format) {
+                    output::print_error(&diagnostic, format);
+                }
 
                 results.push(RunResult {
                     collection_id: collection.id.clone(),
@@ -231,42 +292,10 @@ pub async fn run_collection(
             println!("  {}/{} passed", summary.passed, summary.total);
         }
         OutputFormat::Json => {
-            output::print_json(&serde_json::json!({
-                "results": summary.results,
-                "summary": { "passed": summary.passed, "total": summary.total }
-            }))?;
+            output::print_json(&generate_json_report(&summary))?;
         }
         OutputFormat::Junit => {
-            let mut xml = String::new();
-            xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-            let failures = summary.total - summary.passed;
-            xml.push_str(&format!(
-                "<testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" errors=\"0\">\n",
-                collection.name, summary.total, failures
-            ));
-            for r in &summary.results {
-                let class = r.request_name.replace(' ', "_");
-                let time_secs = r.duration_ms as f64 / 1000.0;
-                if r.success {
-                    xml.push_str(&format!(
-                        "  <testcase name=\"{}\" classname=\"{}\" time=\"{:.3}\" />\n",
-                        r.request_name, class, time_secs
-                    ));
-                } else {
-                    xml.push_str(&format!(
-                        "  <testcase name=\"{}\" classname=\"{}\" time=\"{:.3}\">\n",
-                        r.request_name, class, time_secs
-                    ));
-                    xml.push_str(&format!(
-                        "    <failure message=\"{}\">Status: {}</failure>\n",
-                        r.error.as_deref().unwrap_or("Request failed"),
-                        r.status
-                    ));
-                    xml.push_str("  </testcase>\n");
-                }
-            }
-            xml.push_str("</testsuite>\n");
-            println!("{}", xml);
+            println!("{}", generate_junit_report(&collection.name, &summary));
         }
     }
 
@@ -355,6 +384,71 @@ mod tests {
             serde_json::Value::String("connection refused".into())
         );
         assert_eq!(json["results"][2]["status"], 0);
+    }
+
+    #[test]
+    fn machine_reports_include_failures_without_separate_diagnostics() {
+        let summary = calculate_summary(vec![RunResult {
+            collection_id: "collection".into(),
+            collection_name: "API".into(),
+            request_name: "offline request".into(),
+            url: "http://localhost:1".into(),
+            method: "GET".into(),
+            status: 0,
+            duration_ms: 4,
+            body_size: 0,
+            success: false,
+            error: Some("connection refused".into()),
+        }]);
+
+        let json = generate_json_report(&summary);
+        assert_eq!(json["summary"]["total"], 1);
+        assert_eq!(json["results"][0]["error"], "connection refused");
+        assert!(
+            run_error_diagnostic("offline request", "connection refused", OutputFormat::Json)
+                .is_none()
+        );
+        assert!(
+            run_error_diagnostic("offline request", "connection refused", OutputFormat::Junit)
+                .is_none()
+        );
+        assert_eq!(
+            run_error_diagnostic("offline request", "connection refused", OutputFormat::Human),
+            Some("offline request: connection refused".to_string())
+        );
+
+        let junit = generate_junit_report("API", &summary);
+        assert!(junit.contains("tests=\"1\" failures=\"1\""));
+        assert!(junit.contains("<failure message=\"connection refused\">Status: 0</failure>"));
+    }
+
+    #[test]
+    fn junit_report_escapes_xml_text_and_attributes() {
+        let summary = calculate_summary(vec![RunResult {
+            collection_id: "collection".into(),
+            collection_name: "unused".into(),
+            request_name: "request <one> & \"two\" 'three'".into(),
+            url: "http://localhost".into(),
+            method: "GET".into(),
+            status: 0,
+            duration_ms: 3,
+            body_size: 0,
+            success: false,
+            error: Some("failed: <bad> & \"quoted\" 'value'".into()),
+        }]);
+
+        let xml = generate_junit_report("suite <&> \"'", &summary);
+        assert!(xml.contains("name=\"suite &lt;&amp;&gt; &quot;&apos;\""));
+        assert!(xml.contains("request &lt;one&gt; &amp; &quot;two&quot; &apos;three&apos;"));
+        assert!(xml.contains(
+            "message=\"failed: &lt;bad&gt; &amp; &quot;quoted&quot; &apos;value&apos;\""
+        ));
+        assert_eq!(xml.matches("<testsuite ").count(), 1);
+        assert_eq!(xml.matches("</testsuite>").count(), 1);
+        assert_eq!(xml.matches("<testcase ").count(), 1);
+        assert_eq!(xml.matches("</testcase>").count(), 1);
+        assert_eq!(xml.matches("<failure ").count(), 1);
+        assert_eq!(xml.matches("</failure>").count(), 1);
     }
 
     #[test]
