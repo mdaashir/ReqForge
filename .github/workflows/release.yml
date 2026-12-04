@@ -45,7 +45,7 @@ jobs:
           for file in apps/desktop/package.json packages/ui/package.json e2e/package.json; do
             test "$(node -p "require('./$file').version")" = "$version"
           done
-          test "$(grep -m1 '^version = ' plugins/header-juggler/Cargo.toml | cut -d '\"' -f2)" = "$version"
+          test "$(sed -n 's/^version = "\([^"]*\)"/\1/p' plugins/header-juggler/Cargo.toml | head -1)" = "$version"
 
   # ─── 1. CLI ────────────────────────────────────────────────────────
   cli:
