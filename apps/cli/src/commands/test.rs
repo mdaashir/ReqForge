@@ -10,6 +10,33 @@ use reqforge_core::request::RequestExecutor;
 use reqforge_core::testing::{AssertionResult, TestResult, TestStatus};
 use std::path::Path;
 
+fn load_test_environment(
+    workspace_path: &Path,
+    name: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let storage = reqforge_core::environment::EnvironmentStorage::new(workspace_path)
+        .context("Failed to access environments in workspace")?;
+    let environment = storage
+        .load(name)
+        .with_context(|| format!("Environment '{name}' not found"))?;
+    Ok(environment
+        .variables
+        .into_iter()
+        .filter(|variable| variable.enabled)
+        .map(|variable| (variable.key, variable.value))
+        .collect())
+}
+
+fn format_assertion_failure(assertion: &AssertionResult) -> String {
+    match (&assertion.expected, &assertion.actual) {
+        (Some(expected), Some(actual)) => format!(
+            "{} (expected: {}; actual: {})",
+            assertion.message, expected, actual
+        ),
+        _ => assertion.message.clone(),
+    }
+}
+
 fn report_results(results: &[reqforge_core::collection::CollectionRunResult]) -> Vec<TestResult> {
     results
         .iter()
@@ -52,27 +79,11 @@ pub async fn execute(
         .await
         .context("collection not found")?;
 
-    // Load environment if specified
-    let env_vars = if let Some(name) = env_name {
-        if let Ok(env_storage) = reqforge_core::environment::EnvironmentStorage::new(workspace_path)
-        {
-            if let Ok(env) = env_storage.load(name) {
-                Some(
-                    env.variables
-                        .into_iter()
-                        .filter(|v| v.enabled)
-                        .map(|v| (v.key, v.value))
-                        .collect::<std::collections::HashMap<_, _>>(),
-                )
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    // A requested environment must load successfully; silently running without it can
+    // produce misleading results when collection requests depend on its variables.
+    let env_vars = env_name
+        .map(|name| load_test_environment(workspace_path, name))
+        .transpose()?;
 
     let executor = RequestExecutor::new()?;
     let runner = CollectionRunner::new(executor);
@@ -115,7 +126,7 @@ pub async fn execute(
                 if let Some(ref tr) = r.test_result {
                     for a in &tr.assertions {
                         if !a.passed {
-                            println!("    - {}: {}", a.message, a.message);
+                            println!("    - {}", format_assertion_failure(a));
                         }
                     }
                 }
@@ -143,7 +154,7 @@ pub async fn execute(
 
 #[cfg(test)]
 mod tests {
-    use super::report_results;
+    use super::{format_assertion_failure, load_test_environment, report_results};
     use reqforge_core::collection::CollectionRunResult;
     use reqforge_core::testing::reporter::{generate_json, generate_junit_xml};
     use reqforge_core::testing::{AssertionResult, TestResult, TestStatus};
@@ -164,6 +175,36 @@ mod tests {
             test_result,
             error: error.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn requested_missing_environment_returns_an_error() {
+        let workspace = std::env::temp_dir().join(format!(
+            "reqforge-test-env-missing-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&workspace).unwrap();
+        let error = load_test_environment(&workspace, "missing").unwrap_err();
+        std::fs::remove_dir_all(workspace).unwrap();
+
+        assert!(error
+            .to_string()
+            .contains("Environment 'missing' not found"));
+    }
+
+    #[test]
+    fn human_assertion_failure_includes_expected_and_actual_values() {
+        let assertion = AssertionResult::failed_with("status mismatch", "201", "200");
+        assert_eq!(
+            format_assertion_failure(&assertion),
+            "status mismatch (expected: 201; actual: 200)"
+        );
+
+        let message_only = AssertionResult::failed("response assertion failed");
+        assert_eq!(
+            format_assertion_failure(&message_only),
+            "response assertion failed"
+        );
     }
 
     #[test]
