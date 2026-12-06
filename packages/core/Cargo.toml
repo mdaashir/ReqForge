@@ -52,7 +52,7 @@ jsonwebtoken = "10.4"
 # PKCE + JWT signing helpers (RFC 7636)
 rand = "0.8"
 sha2 = "0.10"
-rsa = { version = "0.9", optional = true }
+rsa = { version = "0.10", optional = true }
 
 # Plugin host
 wasmtime = { version = "48.0", optional = true }
