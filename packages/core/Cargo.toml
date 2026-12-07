@@ -88,7 +88,7 @@ rhai = { version = "1.25", features = ["sync", "serde"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
 # JSON Schema validation for test assertions
-jsonschema = "0.18"
+jsonschema = "0.64"
 
 # XML/SOAP support (envelope builder, WSDL parser)
 quick-xml = { version = "0.36", features = ["serialize"] }
