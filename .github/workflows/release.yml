@@ -377,7 +377,9 @@ jobs:
             find "artifacts/cli-$target" -type f -print -quit | grep -q . || { echo "Missing CLI artifact for $target" >&2; exit 1; }
           done
           for target in x86_64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin x86_64-unknown-linux-gnu; do
-            test -s "artifacts/desktop-$target/desktop-$target.tar.gz" || { echo "Missing desktop bundle archive for $target" >&2; exit 1; }
+            archive="artifacts/desktop-$target/desktop-$target.tar.gz"
+            test -s "$archive" || { echo "Missing desktop bundle archive for $target" >&2; exit 1; }
+            tar -tzf "$archive" | grep -Eq '\.zip\.sig$|\.app\.tar\.gz\.sig$|\.msi\.zip\.sig$' || { echo "Missing signed Tauri updater archive for $target" >&2; exit 1; }
           done
           find artifacts/wasm-plugin -type f -print -quit | grep -q . || { echo "Missing WASM plugin artifact" >&2; exit 1; }
 
