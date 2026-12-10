@@ -21,10 +21,10 @@ This repository is preparing v0.2.1. This document tracks readiness only; it doe
 Updater signing configuration has been prepared for v0.2.1:
 
 - The updater endpoint targets this repository and `tauri.conf.json` contains the public key matching the locally generated signer key.
-- `bundle.createUpdaterArtifacts` is enabled in `v1Compatible` mode so Tauri emits updater archives, signatures and `latest.json`.
+- `bundle.createUpdaterArtifacts` is enabled in `v1Compatible` mode so Tauri emits legacy updater archives and signatures. The release pipeline must also generate `latest.json` with the platform target keys expected by the updater plugin.
 - Repository Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are configured. Secret values are never printed or committed.
 - The private key is stored outside the repository under the maintainer's user profile; its password is locally protected. Never copy either into the worktree or logs.
-- The tagged release workflow checks for both secrets and a non-placeholder public key before building desktop bundles, then validates that every platform archive contains `latest.json` and a `.sig` file.
+- The tagged release workflow checks for both secrets and a non-placeholder public key before building desktop bundles. It unpacks staged bundles, collects signed updater payloads, generates `latest.json`, and validates its version and platform URLs/signatures before draft creation.
 
 Before publishing, run the tagged build with `publish: false`, inspect signed updater bundles and `latest.json`, and validate signatures. The signing keypair was tested against a temporary local payload; this is not a substitute for validating generated release bundles.
 
