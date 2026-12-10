@@ -368,31 +368,50 @@ jobs:
           path: artifacts
           pattern: "*"
 
-      - name: Validate staged release artifacts
+      - name: Validate staged release artifacts and build updater manifest
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+          version="${RELEASE_VERSION#v}"
           find artifacts -type f -print
           test -n "$(find artifacts -type f -print -quit)" || { echo "No release artifacts were downloaded" >&2; exit 1; }
           for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-msvc; do
             find "artifacts/cli-$target" -type f -print -quit | grep -q . || { echo "Missing CLI artifact for $target" >&2; exit 1; }
           done
-          for target in x86_64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin x86_64-unknown-linux-gnu; do
-            archive="artifacts/desktop-$target/desktop-$target.tar.gz"
-            test -s "$archive" || { echo "Missing desktop bundle archive for $target" >&2; exit 1; }
-            tar -tzf "$archive" | grep -Eq '\.zip\.sig$|\.app\.tar\.gz\.sig$|\.msi\.zip\.sig$' || { echo "Missing signed Tauri updater archive for $target" >&2; exit 1; }
+          test -s artifacts/wasm-plugin/header-juggler-wasm.tar.gz || { echo "Missing WASM plugin artifact" >&2; exit 1; }
+          mkdir -p artifacts/updater
+          for platform_archive in artifacts/desktop-*/*.tar.gz; do
+            tar -xzf "$platform_archive" -C "$(dirname "$platform_archive")"
           done
-          find artifacts/wasm-plugin -type f -print -quit | grep -q . || { echo "Missing WASM plugin artifact" >&2; exit 1; }
+          find artifacts/desktop-* -type f -name '*.sig' -print
+          while IFS= read -r -d '' signature; do
+            archive="${signature%.sig}"
+            test -s "$archive" || { echo "Signature has no matching updater archive: $signature" >&2; exit 1; }
+            desktop_target="$(basename "$(dirname "$(dirname "$signature")")")"
+            desktop_target="${desktop_target#desktop-}"
+            cp "$archive" "artifacts/updater/$desktop_target--$(basename "$archive")"
+            cp "$signature" "artifacts/updater/$desktop_target--$(basename "$signature")"
+          done < <(find artifacts/desktop-* -type f -name '*.sig' -print0)
+          node scripts/generate-updater-manifest.mjs artifacts/updater "$version" "${GITHUB_REPOSITORY}"
+          node -e 'const fs=require("fs"); const m=JSON.parse(fs.readFileSync("artifacts/updater/latest.json","utf8")); if(m.version!==process.argv[1]||Object.keys(m.platforms||{}).length<5||Object.values(m.platforms).some(p=>!p.url||!p.signature)) process.exit(1)' "$version"
+          test -s artifacts/updater/latest.json || { echo "Updater manifest is missing" >&2; exit 1; }
 
       - name: Create / update release
         uses: softprops/action-gh-release@v3
         with:
           draft: true
+          overwrite_files: true
           body: |
             This release is staged as a draft for verification. Do not publish until all platform assets and updater signatures have been checked.
           generate_release_notes: true
           files: |
             artifacts/cli-*/*
             artifacts/desktop-*/*.tar.gz
+            artifacts/desktop-*/*.zip
+            artifacts/desktop-*/*.sig
+            artifacts/updater/*
             artifacts/wasm-*/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
