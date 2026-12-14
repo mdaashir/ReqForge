@@ -72,7 +72,7 @@ tokio-stream = { version = "0.1", optional = true }
 
 # Encrypted at-rest storage
 aes-gcm = "0.10"
-hmac = "0.12"
+hmac = "0.13"
 zeroize = "1.9"
 
 # MQTT client
