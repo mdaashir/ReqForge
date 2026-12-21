@@ -23,7 +23,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@monaco-editor/react": "^4.7.0",
     "@tanstack/react-virtual": "^3.14.34",
-    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.7.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
