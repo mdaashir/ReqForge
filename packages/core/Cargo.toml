@@ -71,7 +71,7 @@ tokio-tungstenite = { version = "0.30", optional = true }
 tokio-stream = { version = "0.1", optional = true }
 
 # Encrypted at-rest storage
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 hmac = "0.12"
 zeroize = "1.9"
 
