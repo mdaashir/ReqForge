@@ -41,7 +41,7 @@ url = "2.5"
 regex = "1.13"
 
 # Base64 encoding (for Basic auth)
-base64 = "0.22"
+base64 = "0.23"
 
 # Hex encoding (for AWS SigV4)
 hex = "0.4"
