@@ -108,6 +108,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
+      - name: Test release asset staging
+        run: node --test scripts/stage-desktop-assets.test.mjs
 
   e2e:
     name: playwright e2e
