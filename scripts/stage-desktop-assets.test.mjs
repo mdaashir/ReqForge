@@ -23,10 +23,15 @@ const unsigned = [
   'desktop-aarch64-apple-darwin/dmg/ReqForge_1.2.3_aarch64.dmg',
 ]
 
+// What GNU tar leaves next to a file that carried extended attributes on macOS.
+const appleDouble = [...signed, ...unsigned]
+  .filter((file) => file.includes('apple-darwin'))
+  .map((file) => `${dirname(file)}/._${file.slice(file.lastIndexOf('/') + 1)}`)
+
 async function stage(t, omit) {
   const root = await mkdtemp(join(tmpdir(), 'reqforge-release-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const files = [...signed, ...signed.map((file) => `${file}.sig`), ...unsigned]
+  const files = [...signed, ...signed.map((file) => `${file}.sig`), ...unsigned, ...appleDouble]
   for (const file of files.filter((file) => file !== omit)) {
     const path = join(root, 'artifacts', file)
     await mkdir(dirname(path), { recursive: true })
@@ -65,6 +70,7 @@ test('stages every installer and maps each updater target to its own asset', asy
   }
   assert.ok(assets.includes('ReqForge_1.2.3_x64.dmg'))
   assert.ok(assets.includes('ReqForge_1.2.3_aarch64.dmg'))
+  assert.deepEqual(assets.filter((asset) => asset.startsWith('.')), [])
 })
 
 test('fails when an installer or its signature is missing', async (t) => {
