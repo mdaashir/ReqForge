@@ -38,7 +38,11 @@ const platforms = {}
 for (const [triple, files] of Object.entries(targets)) {
   for (const { dir, suffix, key, name } of files) {
     const source = `artifacts/desktop-${triple}/${dir}`
-    const matches = (await readdir(source)).filter((file) => file.endsWith(suffix))
+    // macOS tar stores extended attributes as `._<name>` files, which appear beside the
+    // real installer once the archive is unpacked on Linux.
+    const matches = (await readdir(source)).filter(
+      (file) => !file.startsWith('.') && file.endsWith(suffix)
+    )
     if (matches.length !== 1) {
       throw new Error(`Expected one *${suffix} in ${source}, found ${matches.length}`)
     }

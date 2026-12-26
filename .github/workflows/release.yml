@@ -24,6 +24,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Keeps macOS tar from packing `._` metadata files into release archives.
+  COPYFILE_DISABLE: 1
 
 jobs:
   release-version:
