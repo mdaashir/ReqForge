@@ -29,8 +29,7 @@ export interface MonacoEditorProps {
  * Monaco editor wrapper.
  *
  * Uses dynamic import to keep the Monaco bundle out of the initial load.
- * Falls back to a styled `<textarea>` if Monaco is not available
- * (e.g. when @monaco-editor/react is not installed yet).
+ * Falls back to a styled `<textarea>` while Monaco loads, or if it fails to load.
  */
 export const MonacoEditor = React.forwardRef<HTMLDivElement, MonacoEditorProps>(
   (
@@ -52,8 +51,7 @@ export const MonacoEditor = React.forwardRef<HTMLDivElement, MonacoEditorProps>(
     React.useEffect(() => {
       let cancelled = false
 
-      // Try to dynamically import @monaco-editor/react
-      import('@monaco-editor/react')
+      import('./monacoRuntime')
         .then((mod) => {
           if (!cancelled) {
             setEditor(() => mod.default as unknown as React.ComponentType<unknown>)
