@@ -22,7 +22,7 @@
     "tauri:build": "pnpm --filter @reqforge/desktop tauri build"
   },
   "devDependencies": {
-    "@types/node": "^26.1.1",
+    "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "prettier": "^3.9.5",
     "turbo": "^2.11.17",
