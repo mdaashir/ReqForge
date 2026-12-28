@@ -61,9 +61,9 @@ pub fn rules_from_collection(collection: &Collection) -> Vec<MockRule> {
     fn walk(collection_name: &str, items: &[CollectionItem], out: &mut Vec<MockRule>) {
         for item in items {
             match item {
-                CollectionItem::Request { name, request, .. } => {
+                CollectionItem::Request { request } => {
                     if !request.url.trim().is_empty() {
-                        out.push(rule_from_request(collection_name, name, request));
+                        out.push(rule_from_request(collection_name, &request.name, request));
                     }
                 }
                 CollectionItem::Folder { children, .. } => {
@@ -129,25 +129,21 @@ mod tests {
     #[test]
     fn test_rules_from_collection() {
         let mut col = Collection::new("Demo API");
-        let req1 = CoreRequest::new(HttpMethod::Get, "https://api.example.com/users");
+        let mut req1 = CoreRequest::new(HttpMethod::Get, "https://api.example.com/users");
+        req1.id = "req-1".into();
+        req1.name = "Get Users".into();
         let mut req2 = CoreRequest::new(HttpMethod::Post, "https://api.example.com/users");
+        req2.id = "req-2".into();
+        req2.name = "Create User".into();
         req2.body.content = "{\"created\": true}".into();
 
-        col.items.push(CollectionItem::Request {
-            id: "req-1".into(),
-            name: "Get Users".into(),
-            request: req1,
-        });
+        col.items.push(CollectionItem::Request { request: req1 });
 
         col.items.push(CollectionItem::Folder {
             id: "folder-1".into(),
             name: "Nested".into(),
             description: None,
-            children: vec![CollectionItem::Request {
-                id: "req-2".into(),
-                name: "Create User".into(),
-                request: req2,
-            }],
+            children: vec![CollectionItem::Request { request: req2 }],
             auth: None,
         });
 

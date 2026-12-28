@@ -138,8 +138,8 @@ fn flatten_requests(items: &[CollectionItem]) -> Vec<(String, CoreRequest)> {
     fn walk(items: &[CollectionItem], out: &mut Vec<(String, CoreRequest)>) {
         for item in items {
             match item {
-                CollectionItem::Request { name, request, .. } => {
-                    out.push((name.clone(), request.clone()));
+                CollectionItem::Request { request } => {
+                    out.push((request.name.clone(), request.clone()));
                 }
                 CollectionItem::Folder { children, .. } => {
                     walk(children, out);

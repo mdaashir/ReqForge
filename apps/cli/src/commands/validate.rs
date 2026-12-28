@@ -90,12 +90,12 @@ fn validate_collection(c: &reqforge_core::Collection) -> anyhow::Result<()> {
                 reqforge_core::collection::CollectionItem::Folder { children, .. } => {
                     walk(children)?;
                 }
-                reqforge_core::collection::CollectionItem::Request { name, request, .. } => {
-                    if name.trim().is_empty() {
+                reqforge_core::collection::CollectionItem::Request { request } => {
+                    if request.name.trim().is_empty() {
                         anyhow::bail!("Request has empty name");
                     }
                     if request.url.trim().is_empty() {
-                        anyhow::bail!("Request '{}' has empty URL", name);
+                        anyhow::bail!("Request '{}' has empty URL", request.name);
                     }
                 }
             }

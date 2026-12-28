@@ -1,6 +1,8 @@
 use crate::collection::Collection;
 use crate::error::{Error, Result};
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
@@ -9,6 +11,109 @@ use tokio::fs;
 struct CollectionFile {
     version: u32,
     collection: Collection,
+}
+
+/// YAML mapping value that keeps the last entry for a repeated key.
+///
+/// Collections saved before the request item stopped duplicating `id` and
+/// `name` contain both keys twice per request (the item's copy and the
+/// flattened request's copy). `serde_yaml` refuses to build a `Value` from
+/// such a file, so it is read through this wrapper, which resolves duplicates
+/// the same way JSON consumers did (last key wins, i.e. the request's own).
+struct LenientYaml(serde_yaml::Value);
+
+impl<'de> Deserialize<'de> for LenientYaml {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct LenientVisitor;
+
+        impl<'de> Visitor<'de> for LenientVisitor {
+            type Value = LenientYaml;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("any YAML value")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::Bool(value)))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::Number(value.into())))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::Number(value.into())))
+            }
+
+            fn visit_f64<E>(self, value: f64) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::Number(value.into())))
+            }
+
+            fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::String(value.to_owned())))
+            }
+
+            fn visit_string<E>(self, value: String) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::String(value)))
+            }
+
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::Null))
+            }
+
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(LenientYaml(serde_yaml::Value::Null))
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                LenientYaml::deserialize(deserializer)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut values = Vec::new();
+                while let Some(value) = seq.next_element::<LenientYaml>()? {
+                    values.push(value.0);
+                }
+                Ok(LenientYaml(serde_yaml::Value::Sequence(values)))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut mapping = serde_yaml::Mapping::new();
+                while let Some(key) = map.next_key::<LenientYaml>()? {
+                    let value = map.next_value::<LenientYaml>()?;
+                    // `Mapping::insert` replaces an existing key; last wins.
+                    mapping.insert(key.0, value.0);
+                }
+                Ok(LenientYaml(serde_yaml::Value::Mapping(mapping)))
+            }
+        }
+
+        deserializer.deserialize_any(LenientVisitor)
+    }
+}
+
+/// Parse a collection file through the duplicate-tolerant read.
+///
+/// Files written before request items stopped repeating `id` and `name`
+/// contain those keys twice per request, which strict `serde_yaml` refuses to
+/// deserialize. `LenientYaml` resolves duplicates with last-key-wins semantics
+/// (the request's own value), so one code path reads both old and current files.
+fn parse_collection_file(content: &str) -> Result<CollectionFile> {
+    let lenient = LenientYaml::deserialize(serde_yaml::Deserializer::from_str(content))
+        .map_err(Error::Yaml)?;
+    serde_yaml::from_value(lenient.0).map_err(Error::Yaml)
 }
 
 /// File-based collection storage using YAML
@@ -71,7 +176,7 @@ impl CollectionStorage {
         }
 
         let content = fs::read_to_string(&path).await?;
-        let file: CollectionFile = serde_yaml::from_str(&content)?;
+        let file = parse_collection_file(&content)?;
         Ok(file.collection)
     }
 
@@ -128,6 +233,7 @@ impl CollectionStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::collection::CollectionItem;
 
     #[tokio::test]
     async fn test_save_and_load_collection() {
@@ -166,5 +272,94 @@ mod tests {
         let mut ids = storage.list_ids().await.unwrap();
         ids.sort();
         assert_eq!(ids.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_load_collection_saved_with_duplicate_request_id_and_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = CollectionStorage::new(tmp.path());
+        // Fixture is a real file written by ReqForge 0.2.1 before the request
+        // item stopped repeating the request's id and name.
+        let legacy = "\
+version: 1
+collection:
+  id: legacy-id
+  name: Legacy
+  description: null
+  auth: null
+  headers: []
+  variables: []
+  items:
+  - type: folder
+    id: folder-id
+    name: Posts
+    description: null
+    children:
+    - type: request
+      id: item-id
+      name: Get post
+      id: 00000000-0000-0000-0000-000000000002
+      name: Get post
+      method: GET
+      url: '{{baseUrl}}/posts'
+      headers: []
+      params: []
+      body:
+        contentType: null
+        content: ''
+        mode: none
+      auth: null
+      settings:
+        timeout_ms: null
+        follow_redirects: true
+        max_redirects: 10
+        verify_ssl: true
+        proxy_url: null
+        retry_count: 0
+        retry_delay_ms: 0
+      pre_request_script: null
+      post_response_script: null
+      test_script: null
+      description: null
+    auth: null
+  created_at: 2026-07-13T00:00:00Z
+  updated_at: 2026-07-13T00:00:00Z
+";
+        let dir = tmp.path().join("collections").join("legacy-id");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("collection.yaml"), legacy).unwrap();
+
+        let loaded = storage.load("legacy-id").await.unwrap();
+        assert_eq!(loaded.name, "Legacy");
+        assert_eq!(loaded.request_count(), 1);
+
+        let CollectionItem::Folder { children, .. } = &loaded.items[0] else {
+            panic!("Expected folder");
+        };
+        let CollectionItem::Request { request } = &children[0] else {
+            panic!("Expected request");
+        };
+        assert_eq!(request.id, "00000000-0000-0000-0000-000000000002");
+        assert_eq!(request.name, "Get post");
+        assert_eq!(request.url, "{{baseUrl}}/posts");
+
+        // Saving again writes the deduplicated shape, no repeated keys left.
+        storage.save(&loaded).await.unwrap();
+        let rewritten = std::fs::read_to_string(dir.join("collection.yaml")).unwrap();
+        assert_eq!(rewritten.matches("  id: 00000000").count(), 1);
+        assert_eq!(rewritten.matches("  name: Get post").count(), 1);
+        let reparsed = parse_collection_file(&rewritten).unwrap();
+        assert_eq!(reparsed.collection.name, "Legacy");
+    }
+
+    #[tokio::test]
+    async fn test_load_still_rejects_malformed_collection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = CollectionStorage::new(tmp.path());
+        let dir = tmp.path().join("collections").join("broken");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("collection.yaml"), "version: 1\ncollection: [").unwrap();
+
+        assert!(storage.load("broken").await.is_err());
     }
 }

@@ -23,8 +23,9 @@ pub enum CollectionItem {
         auth: Option<Auth>,
     },
     Request {
-        id: String,
-        name: String,
+        // Identity lives on the request; the item serialises as the request
+        // fields plus the `type: request` tag. Declaring `id`/`name` here as
+        // well produced duplicate YAML keys that could not be read back.
         #[serde(flatten)]
         request: Request,
     },
@@ -34,14 +35,14 @@ impl CollectionItem {
     pub fn id(&self) -> &str {
         match self {
             CollectionItem::Folder { id, .. } => id,
-            CollectionItem::Request { id, .. } => id,
+            CollectionItem::Request { request } => &request.id,
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
             CollectionItem::Folder { name, .. } => name,
-            CollectionItem::Request { name, .. } => name,
+            CollectionItem::Request { request } => &request.name,
         }
     }
 
@@ -108,12 +109,11 @@ impl Collection {
         fn find<'a>(items: &'a [CollectionItem], id: &str) -> Option<&'a Request> {
             for item in items {
                 match item {
-                    CollectionItem::Request {
-                        id: rid, request, ..
-                    } if rid == id => {
-                        return Some(request);
+                    CollectionItem::Request { request } => {
+                        if request.id == id {
+                            return Some(request);
+                        }
                     }
-                    CollectionItem::Request { .. } => {}
                     CollectionItem::Folder { children, .. } => {
                         if let Some(found) = find(children, id) {
                             return Some(found);
@@ -131,12 +131,11 @@ impl Collection {
         fn find<'a>(items: &'a mut [CollectionItem], id: &str) -> Option<&'a mut Request> {
             for item in items {
                 match item {
-                    CollectionItem::Request {
-                        id: rid, request, ..
-                    } if rid == id => {
-                        return Some(request);
+                    CollectionItem::Request { request } => {
+                        if request.id == id {
+                            return Some(request);
+                        }
                     }
-                    CollectionItem::Request { .. } => {}
                     CollectionItem::Folder { children, .. } => {
                         if let Some(found) = find(children, id) {
                             return Some(found);
@@ -165,6 +164,13 @@ mod tests {
         assert_eq!(col.request_count(), 0);
     }
 
+    fn request_item(id: &str, name: &str, url: &str) -> CollectionItem {
+        let mut request = Request::new(HttpMethod::Get, url);
+        request.id = id.to_string();
+        request.name = name.to_string();
+        CollectionItem::Request { request }
+    }
+
     #[test]
     fn test_request_count_with_folders() {
         let mut col = Collection::new("Test");
@@ -173,24 +179,16 @@ mod tests {
             name: "Folder 1".to_string(),
             description: None,
             children: vec![
-                CollectionItem::Request {
-                    id: "r1".to_string(),
-                    name: "Get Users".to_string(),
-                    request: Request::new(HttpMethod::Get, "https://api.example.com/users"),
-                },
-                CollectionItem::Request {
-                    id: "r2".to_string(),
-                    name: "Get Posts".to_string(),
-                    request: Request::new(HttpMethod::Get, "https://api.example.com/posts"),
-                },
+                request_item("r1", "Get Users", "https://api.example.com/users"),
+                request_item("r2", "Get Posts", "https://api.example.com/posts"),
             ],
             auth: None,
         });
-        col.items.push(CollectionItem::Request {
-            id: "r3".to_string(),
-            name: "Get Comments".to_string(),
-            request: Request::new(HttpMethod::Get, "https://api.example.com/comments"),
-        });
+        col.items.push(request_item(
+            "r3",
+            "Get Comments",
+            "https://api.example.com/comments",
+        ));
 
         assert_eq!(col.request_count(), 3);
     }
@@ -198,15 +196,33 @@ mod tests {
     #[test]
     fn test_find_request() {
         let mut col = Collection::new("Test");
-        let request = Request::new(HttpMethod::Get, "https://api.example.com/users");
-        col.items.push(CollectionItem::Request {
-            id: "abc".to_string(),
-            name: "Get Users".to_string(),
-            request,
-        });
+        col.items.push(request_item(
+            "abc",
+            "Get Users",
+            "https://api.example.com/users",
+        ));
 
         let found = col.find_request("abc");
         assert!(found.is_some());
         assert_eq!(found.unwrap().url, "https://api.example.com/users");
+    }
+
+    #[test]
+    fn test_request_item_round_trips_through_yaml_without_duplicate_keys() {
+        let mut col = Collection::new("Round trip");
+        col.items.push(request_item(
+            "abc",
+            "Get Users",
+            "https://api.example.com/users",
+        ));
+
+        let yaml = serde_yaml::to_string(&col).expect("serialize collection");
+        let round_tripped: Collection =
+            serde_yaml::from_str(&yaml).expect("deserialize collection");
+
+        assert_eq!(round_tripped.items.len(), 1);
+        assert_eq!(round_tripped.items[0].id(), "abc");
+        assert_eq!(round_tripped.items[0].name(), "Get Users");
+        assert!(round_tripped.find_request("abc").is_some());
     }
 }

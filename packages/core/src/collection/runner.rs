@@ -187,8 +187,8 @@ fn gather_requests(
         let mut out = Vec::new();
         for item in items {
             match item {
-                CollectionItem::Request { id, name, request } => {
-                    out.push((request.clone(), name.clone(), id.clone()));
+                CollectionItem::Request { request } => {
+                    out.push((request.clone(), request.name.clone(), request.id.clone()));
                 }
                 CollectionItem::Folder { children, .. } => {
                     out.extend(walk(children));
@@ -254,22 +254,29 @@ mod tests {
         }
     }
 
+    fn request_item(id: &str, name: &str, request: Request) -> CollectionItem {
+        let mut request = request;
+        request.id = id.to_string();
+        request.name = name.to_string();
+        CollectionItem::Request { request }
+    }
+
     fn sample_collection() -> Collection {
         let mut col = Collection::new("Test Collection");
-        col.items.push(CollectionItem::Request {
-            id: "r1".to_string(),
-            name: "Get Users".to_string(),
-            request: Request::new(HttpMethod::Get, "https://httpbin.org/get"),
-        });
+        col.items.push(request_item(
+            "r1",
+            "Get Users",
+            Request::new(HttpMethod::Get, "https://httpbin.org/get"),
+        ));
         col.items.push(CollectionItem::Folder {
             id: "f1".to_string(),
             name: "Users".to_string(),
             description: None,
-            children: vec![CollectionItem::Request {
-                id: "r2".to_string(),
-                name: "Create User".to_string(),
-                request: Request::new(HttpMethod::Post, "https://httpbin.org/post"),
-            }],
+            children: vec![request_item(
+                "r2",
+                "Create User",
+                Request::new(HttpMethod::Post, "https://httpbin.org/post"),
+            )],
             auth: None,
         });
         col
@@ -302,8 +309,6 @@ mod tests {
             name: "Nested".to_string(),
             description: None,
             children: vec![CollectionItem::Request {
-                id: "request-1".to_string(),
-                name: "Nested request".to_string(),
                 request: request.clone(),
             }],
             auth: None,
@@ -314,7 +319,6 @@ mod tests {
         };
         let CollectionItem::Request {
             request: nested_request,
-            ..
         } = &children[0]
         else {
             panic!("Expected nested request");

@@ -37,11 +37,7 @@ impl Importer for BrunoImporter {
             auth: None,
             headers: Vec::new(),
             variables: Vec::new(),
-            items: vec![CollectionItem::Request {
-                id: request.id.clone(),
-                name: request.name.clone(),
-                request,
-            }],
+            items: vec![CollectionItem::Request { request }],
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         })
@@ -415,8 +411,8 @@ auth {
         assert_eq!(col.name, "Bruno Import");
         assert_eq!(col.items.len(), 1);
         match &col.items[0] {
-            CollectionItem::Request { name, request, .. } => {
-                assert_eq!(name, "Get Users");
+            CollectionItem::Request { request } => {
+                assert_eq!(request.name, "Get Users");
                 assert_eq!(request.method, HttpMethod::Get);
                 assert!(request.auth.is_some());
             }

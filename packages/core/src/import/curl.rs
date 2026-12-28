@@ -181,11 +181,7 @@ impl CurlImporter {
             auth: None,
             headers: Vec::new(),
             variables: Vec::new(),
-            items: vec![CollectionItem::Request {
-                id: Uuid::new_v4().to_string(),
-                name: "Imported cURL".to_string(),
-                request,
-            }],
+            items: vec![CollectionItem::Request { request }],
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         })
