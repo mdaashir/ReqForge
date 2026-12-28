@@ -57,7 +57,7 @@ impl RequestExecutor {
         let redirect_policy = redirect_policy(follow_redirects, max_redirects);
         let client = Client::builder()
             .cookie_provider(self.cookie_jar.clone())
-            .user_agent("ReqForge/0.1.0")
+            .user_agent(concat!("ReqForge/", env!("CARGO_PKG_VERSION")))
             .redirect(redirect_policy)
             .danger_accept_invalid_certs(accepts_invalid_certs(verify_ssl))
             .build()
@@ -573,6 +573,45 @@ mod tests {
         let response = unverified_result.unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(String::from_utf8(response.body.content).unwrap(), "OK");
+    }
+
+    #[tokio::test]
+    async fn requests_advertise_the_package_version_as_user_agent() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (headers_tx, headers_rx) = oneshot::channel::<String>();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0_u8; 512];
+            loop {
+                let read = stream.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..read]);
+                if read == 0 || buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = headers_tx.send(String::from_utf8_lossy(&buf).to_string());
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+                .await;
+            let _ = stream.shutdown().await;
+        });
+
+        let executor = RequestExecutor::new().unwrap();
+        let response = executor
+            .execute(test_request(format!("http://{address}/"), true, 10))
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+
+        let raw = headers_rx.await.unwrap();
+        let expected = format!("user-agent: ReqForge/{}", env!("CARGO_PKG_VERSION")).to_lowercase();
+        assert!(
+            raw.to_lowercase().contains(&expected),
+            "expected `{expected}` in request headers:\n{raw}"
+        );
+        server.await.unwrap();
     }
 
     #[tokio::test]
