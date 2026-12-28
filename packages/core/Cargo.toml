@@ -116,7 +116,7 @@ kafka = ["dep:kafka"]
 watcher = ["dep:notify", "dep:git2"]
 
 [dev-dependencies]
-rcgen = "0.13"
+rcgen = "0.14"
 tokio-rustls = "0.26"
 tokio-test = "0.4"
 mockito = "1.7"
