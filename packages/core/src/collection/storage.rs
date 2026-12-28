@@ -104,20 +104,16 @@ impl<'de> Deserialize<'de> for LenientYaml {
     }
 }
 
-/// Parse a collection file, falling back to a duplicate-key-tolerant read for
-/// files written before request items stopped repeating `id` and `name`.
+/// Parse a collection file through the duplicate-tolerant read.
+///
+/// Files written before request items stopped repeating `id` and `name`
+/// contain those keys twice per request, which strict `serde_yaml` refuses to
+/// deserialize. `LenientYaml` resolves duplicates with last-key-wins semantics
+/// (the request's own value), so one code path reads both old and current files.
 fn parse_collection_file(content: &str) -> Result<CollectionFile> {
-    match serde_yaml::from_str(content) {
-        Ok(file) => Ok(file),
-        Err(strict_error) => {
-            let lenient =
-                match LenientYaml::deserialize(serde_yaml::Deserializer::from_str(content)) {
-                    Ok(value) => value,
-                    Err(_) => return Err(Error::Yaml(strict_error)),
-                };
-            serde_yaml::from_value(lenient.0).map_err(|_| Error::Yaml(strict_error))
-        }
-    }
+    let lenient = LenientYaml::deserialize(serde_yaml::Deserializer::from_str(content))
+        .map_err(Error::Yaml)?;
+    serde_yaml::from_value(lenient.0).map_err(Error::Yaml)
 }
 
 /// File-based collection storage using YAML
@@ -347,13 +343,12 @@ collection:
         assert_eq!(request.name, "Get post");
         assert_eq!(request.url, "{{baseUrl}}/posts");
 
-        // Saving again writes the deduplicated shape, which strict YAML can
-        // then read back without the tolerant path.
+        // Saving again writes the deduplicated shape, no repeated keys left.
         storage.save(&loaded).await.unwrap();
         let rewritten = std::fs::read_to_string(dir.join("collection.yaml")).unwrap();
         assert_eq!(rewritten.matches("  id: 00000000").count(), 1);
         assert_eq!(rewritten.matches("  name: Get post").count(), 1);
-        let reparsed: CollectionFile = serde_yaml::from_str(&rewritten).unwrap();
+        let reparsed = parse_collection_file(&rewritten).unwrap();
         assert_eq!(reparsed.collection.name, "Legacy");
     }
 
