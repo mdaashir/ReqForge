@@ -374,8 +374,6 @@ fn build_request(request_id: &str, resources: &[InsomniaResource]) -> Option<Col
         let auth = authentication.as_ref().and_then(convert_auth);
 
         Some(CollectionItem::Request {
-            id: _id.clone(),
-            name: name.clone(),
             request: Request {
                 id: _id.clone(),
                 name: name.clone(),

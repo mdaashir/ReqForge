@@ -187,10 +187,8 @@ impl PostmanImporter {
             PostmanItem::Leaf { name, request } => {
                 let req = request
                     .ok_or_else(|| Error::other(format!("Leaf '{}' has no request", name)))?;
-                let core_request = Self::convert_request(name.clone(), req)?;
+                let core_request = Self::convert_request(name, req)?;
                 Ok(CollectionItem::Request {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    name,
                     request: core_request,
                 })
             }

@@ -8,8 +8,6 @@ use crate::request::{Auth, AuthType, Body, BodyMode, HttpMethod, KeyValue, Reque
 
 fn req(name: &str, method: HttpMethod, url: &str, body: Option<Body>) -> CollectionItem {
     CollectionItem::Request {
-        id: uuid::Uuid::new_v4().to_string(),
-        name: name.to_string(),
         request: Request {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_string(),
@@ -192,4 +190,35 @@ fn _unused() {
         auth_type: AuthType::None,
         config: Default::default(),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collection::CollectionStorage;
+
+    #[tokio::test]
+    async fn seeded_collections_load_back_with_their_requests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = CollectionStorage::new(tmp.path());
+
+        let written = seed_into(&storage).await.unwrap();
+        assert!(written > 0);
+
+        let loaded = storage.list_all().await.unwrap();
+        assert_eq!(loaded.len(), written);
+        assert!(loaded.iter().any(|c| c.name == "httpbin"));
+        assert!(loaded.iter().any(|c| c.request_count() > 0));
+        let httpbin = loaded.iter().find(|c| c.name == "httpbin").unwrap();
+        let request = httpbin
+            .items
+            .iter()
+            .find_map(|item| match item {
+                CollectionItem::Request { request } if request.name == "GET (any)" => Some(request),
+                _ => None,
+            })
+            .expect("bundled GET (any) request survives the save/load round trip");
+        assert_eq!(request.url, "{{baseUrl}}/get");
+        assert!(!request.id.is_empty());
+    }
 }

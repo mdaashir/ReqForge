@@ -985,4 +985,32 @@ mod tests {
         assert_eq!(loaded.name, "Keep my collection");
         std::fs::remove_dir_all(app_data_dir).unwrap();
     }
+
+    #[test]
+    fn test_ipc_collection_request_item_flattens_with_single_identity() {
+        use reqforge_core::collection::CollectionItem;
+        use reqforge_core::HttpMethod;
+
+        let mut collection = Collection::new("IPC contract");
+        let mut request = CoreRequest::new(HttpMethod::Get, "https://example.com/posts");
+        request.id = "request-id".to_string();
+        request.name = "List posts".to_string();
+        collection.items.push(CollectionItem::Request { request });
+
+        let payload = serde_json::to_value(&collection).unwrap();
+        let item = &payload["items"][0];
+        assert_eq!(item["type"], "request");
+        assert_eq!(item["id"], "request-id");
+        assert_eq!(item["name"], "List posts");
+        assert_eq!(item["method"], "GET");
+        assert_eq!(item["url"], "https://example.com/posts");
+        assert!(
+            item.get("request").is_none(),
+            "request item is flattened for the UI: {item}"
+        );
+
+        // The payload the UI saves back must deserialize into the same model.
+        let round_tripped: Collection = serde_json::from_value(payload).unwrap();
+        assert!(round_tripped.find_request("request-id").is_some());
+    }
 }
